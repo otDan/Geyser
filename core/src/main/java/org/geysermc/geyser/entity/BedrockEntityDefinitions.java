@@ -35,6 +35,7 @@ public class BedrockEntityDefinitions {
     public static final BedrockEntityDefinition BOAT;
     public static final BedrockEntityDefinition CHEST_BOAT;
     public static final BedrockEntityDefinition EVOCATION_ILLAGER;
+    public static final BedrockEntityDefinition FALLING_BLOCK;
     public static final BedrockEntityDefinition LLAMA;
     public static final BedrockEntityDefinition MINECART;
     public static final BedrockEntityDefinition SPLASH_POTION;
@@ -46,6 +47,7 @@ public class BedrockEntityDefinitions {
         BOAT = BedrockEntityDefinition.ofVanilla("boat");
         CHEST_BOAT = BedrockEntityDefinition.ofVanilla("chest_boat");
         EVOCATION_ILLAGER = BedrockEntityDefinition.ofVanilla("evocation_illager");
+        FALLING_BLOCK = BedrockEntityDefinition.ofVanilla("falling_block");
         LLAMA = BedrockEntityDefinition.ofVanilla("llama");
         MINECART = BedrockEntityDefinition.ofVanilla("minecart");
         SPLASH_POTION = BedrockEntityDefinition.ofVanilla("splash_potion");

@@ -1,0 +1,118 @@
+/*
+ * Copyright (c) 2026 GeyserMC. http://geysermc.org
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ *
+ * @author GeyserMC
+ * @link https://github.com/GeyserMC/Geyser
+ */
+
+package org.geysermc.geyser.entity.display;
+
+import org.cloudburstmc.math.vector.Vector3f;
+import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
+import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.geysermc.geyser.item.Items;
+import org.geysermc.geyser.item.type.Item;
+import org.geysermc.geyser.registry.type.ItemMapping;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+public class DisplayTransformTest {
+
+    @Test
+    void poseAndSpecialItemClassificationCoversStandardAndSpecialItems() {
+        assertEquals(DisplayItemPose.FLAT_ITEM, DisplayItemPose.classify(null, null, ItemMapping.AIR, ItemData.AIR));
+        assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, ItemMapping.AIR,
+                ItemData.builder().blockDefinition(mock(BlockDefinition.class)).count(1).build()));
+        assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, mapping(Items.PLAYER_HEAD, true), ItemData.AIR));
+        assertEquals(DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.classify(null, null, mapping(Items.SHIELD, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.classify(null, null, mapping(Items.TRIDENT, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SWORD, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SPEAR, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DEBUG_STICK, false), ItemData.AIR));
+
+        assertEquals(DisplayItemPose.SpecialItem.SKULL, DisplayItemPose.classifySpecialItem(mapping(Items.PLAYER_HEAD, true)));
+        assertEquals(DisplayItemPose.SpecialItem.SHIELD, DisplayItemPose.classifySpecialItem(mapping(Items.SHIELD, false)));
+        assertEquals(DisplayItemPose.SpecialItem.TRIDENT, DisplayItemPose.classifySpecialItem(mapping(Items.TRIDENT, false)));
+        assertEquals(DisplayItemPose.SpecialItem.CROSSBOW, DisplayItemPose.classifySpecialItem(mapping(Items.CROSSBOW, false)));
+        assertEquals(DisplayItemPose.SpecialItem.NONE, DisplayItemPose.classifySpecialItem(mapping(Items.DIAMOND_SWORD, false)));
+    }
+
+    @Test
+    void neutralTransformsInvertBedrockHeldGripForEveryPose() {
+        for (DisplayItemPose pose : DisplayItemPose.VALUES) {
+            DisplayTransform.HeldTransform held = DisplayTransform.heldTransform(pose);
+            DisplayTransform.NeutralTransform neutral = DisplayTransform.neutralTransform(pose);
+
+            assertEquals(1.0f, Math.abs(DisplayRotationUtils.fromBedrockEulerDegrees(neutral.rotationDegrees())
+                    .mul(DisplayRotationUtils.fromBedrockEulerDegrees(held.rotationDegrees())).getW()), 1e-4f);
+            assertVec(Vector3f.ZERO, neutral.translationPixels().add(held.translationPixels()), 1e-5f);
+            assertEquals(1.0f, held.scale() * neutral.scale(), 1e-5f);
+        }
+    }
+
+    @Test
+    void contextTransformsHandleShieldLeftHandMirroringAndSkulls() {
+        DisplayTransform.PostTransform shieldHead = DisplayTransform.forItem(
+                DisplayContext.HEAD, DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.SpecialItem.SHIELD);
+        assertVec(Vector3f.from(0.0f, 90.0f, 90.0f), shieldHead.bedrockEulerRotation(), 1e-4f);
+
+        DisplayTransform.PostTransform rightFirstPerson = DisplayTransform.forItem(
+                DisplayContext.FIRST_PERSON_RIGHT_HAND, DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.SpecialItem.NONE);
+        DisplayTransform.PostTransform leftFirstPerson = DisplayTransform.forItem(
+                DisplayContext.FIRST_PERSON_LEFT_HAND, DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.SpecialItem.NONE);
+        assertEquals(-rightFirstPerson.translation().getX(), leftFirstPerson.translation().getX(), 1e-5f);
+
+        DisplayTransform.PostTransform skullFixed = DisplayTransform.forItem(
+                DisplayContext.FIXED, DisplayItemPose.BLOCK, DisplayItemPose.SpecialItem.SKULL);
+        assertVec(Vector3f.from(0.0f, 0.25f, 0.0f), skullFixed.translation(), 1e-5f);
+
+        assertVec(Vector3f.from(0.5f, 0.5f, 0.5f), DisplayTransform.PostTransform.BLOCK_DISPLAY.translation(), 1e-5f);
+    }
+
+    @Test
+    void shadowPackingClampsAndPreservesPrecision() {
+        assertEquals(0, DisplayShadow.packVariant(0.0f, 0.5f));
+        assertEquals(0, DisplayShadow.packVariant(Float.NaN, 0.5f));
+
+        int packed = DisplayShadow.packVariant(100.0f, 2.0f);
+        assertEquals(32.0f, (packed >> 8) / 256.0f, 0.01f);
+        assertEquals(1.0f, (packed & 0xFF) / 255.0f, 0.01f);
+
+        assertEquals(-0.534375f, DisplayShadow.packOffsetMarkVariant(-0.534375f) / 512.0f - 32.0f, 0.005f);
+        assertEquals(32 * 512, DisplayShadow.packOffsetMarkVariant(Float.NaN));
+    }
+
+    private static ItemMapping mapping(Item item, boolean block) {
+        ItemMapping mapping = mock(ItemMapping.class);
+        when(mapping.getJavaItem()).thenReturn(item);
+        when(mapping.isBlock()).thenReturn(block);
+        return mapping;
+    }
+
+    private static void assertVec(Vector3f expected, Vector3f actual, float eps) {
+        assertEquals(expected.getX(), actual.getX(), eps);
+        assertEquals(expected.getY(), actual.getY(), eps);
+        assertEquals(expected.getZ(), actual.getZ(), eps);
+    }
+}
