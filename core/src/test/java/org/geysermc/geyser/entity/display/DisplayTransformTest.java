@@ -25,6 +25,7 @@
 
 package org.geysermc.geyser.entity.display;
 
+import org.cloudburstmc.math.imaginary.Quaternionf;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
@@ -88,6 +89,81 @@ public class DisplayTransformTest {
         assertVec(Vector3f.from(0.0f, 0.25f, 0.0f), skullFixed.translation(), 1e-5f);
 
         assertVec(Vector3f.from(0.5f, 0.5f, 0.5f), DisplayTransform.PostTransform.BLOCK_DISPLAY.translation(), 1e-5f);
+        assertVec(Vector3f.from(0.5f, 0.5f, 0.5f), DisplayTransform.PostTransform.BLOCK_DISPLAY.postRotationTranslation(), 1e-5f);
+    }
+
+    @Test
+    void foldedContextTransformMatchesOriginalBoneChainForEveryContextAndMidSlerp() {
+        Vector3f probe = Vector3f.from(0.37f, -0.61f, 0.43f);
+        Vector3f baseTranslation = Vector3f.from(0.4f, -0.25f, 1.1f);
+        Quaternionf leftRot = Quaternionf.fromAngleDegAxis(35.0f, 0.2f, 0.9f, -0.3f).normalize();
+        Vector3f nonUniformScale = Vector3f.from(2.0f, 0.5f, 1.35f);
+        Quaternionf rightRotStart = Quaternionf.fromAngleDegAxis(25.0f, 1.0f, 0.0f, 0.0f);
+        Quaternionf rightRotEnd = Quaternionf.fromAngleDegAxis(130.0f, 0.0f, 0.6f, 0.8f).normalize();
+
+        for (DisplayContext ctx : DisplayContext.VALUES) {
+            for (DisplayItemPose pose : DisplayItemPose.VALUES) {
+                for (DisplayItemPose.SpecialItem special : DisplayItemPose.SpecialItem.values()) {
+                    DisplayTransform.PostTransform post = DisplayTransform.forItem(ctx, pose, special);
+                    assertFoldedMatches(probe, baseTranslation, leftRot, nonUniformScale, rightRotStart, post);
+
+                    // Verify SLERP bi-invariance at an intermediate interpolation frame (u = 0.37).
+                    float u = 0.37f;
+                    Quaternionf rightMidOriginal = slerp(rightRotStart, rightRotEnd, u);
+                    Quaternionf rightMidFolded = slerp(
+                            DisplayRotationUtils.normalizeQuaternion(rightRotStart.mul(post.rotation())),
+                            DisplayRotationUtils.normalizeQuaternion(rightRotEnd.mul(post.rotation())),
+                            u
+                    );
+                    Vector3f expected = applyOriginal(probe, baseTranslation, leftRot, nonUniformScale, rightMidOriginal, post);
+                    Vector3f actual = applyFolded(probe, baseTranslation, leftRot, nonUniformScale.mul(post.scale()), rightMidFolded, post.postRotationTranslation());
+                    assertVec(expected, actual, 1e-4f);
+                }
+            }
+        }
+        assertFoldedMatches(probe, baseTranslation, leftRot, nonUniformScale, rightRotStart, DisplayTransform.PostTransform.BLOCK_DISPLAY);
+    }
+
+    private static void assertFoldedMatches(
+            Vector3f probe,
+            Vector3f baseTranslation,
+            Quaternionf leftRot,
+            Vector3f baseScale,
+            Quaternionf rightRot,
+            DisplayTransform.PostTransform post
+    ) {
+        Vector3f original = applyOriginal(probe, baseTranslation, leftRot, baseScale, rightRot, post);
+        Quaternionf foldedRight = DisplayRotationUtils.normalizeQuaternion(rightRot.mul(post.rotation()));
+        Vector3f folded = applyFolded(probe, baseTranslation, leftRot, baseScale.mul(post.scale()), foldedRight, post.postRotationTranslation());
+        assertVec(original, folded, 1e-4f);
+    }
+
+    private static Vector3f applyOriginal(
+            Vector3f v, Vector3f t, Quaternionf rl, Vector3f s, Quaternionf rr, DisplayTransform.PostTransform post
+    ) {
+        Vector3f afterPost = post.rotation().rotate(v.mul(post.scale())).add(post.translation());
+        return rl.rotate(rr.rotate(afterPost).mul(s)).add(t);
+    }
+
+    private static Vector3f applyFolded(
+            Vector3f v, Vector3f t, Quaternionf rl, Vector3f sFolded, Quaternionf rrFolded, Vector3f postTrans
+    ) {
+        return rl.rotate(rrFolded.rotate(v.add(postTrans)).mul(sFolded)).add(t);
+    }
+
+    private static Quaternionf slerp(Quaternionf a, Quaternionf b, float u) {
+        double dot = a.getX() * b.getX() + a.getY() * b.getY() + a.getZ() * b.getZ() + a.getW() * b.getW();
+        double sign = dot < 0.0 ? -1.0 : 1.0;
+        double theta = Math.acos(Math.min(1.0, Math.abs(dot)));
+        double sinTheta = Math.sin(theta);
+        double wa = sinTheta > 1e-4 ? Math.sin((1.0 - u) * theta) / sinTheta : (1.0 - u);
+        double wb = sign * (sinTheta > 1e-4 ? Math.sin(u * theta) / sinTheta : u);
+        return DisplayRotationUtils.normalizeQuaternion(Quaternionf.from(
+                (float) (wa * a.getX() + wb * b.getX()),
+                (float) (wa * a.getY() + wb * b.getY()),
+                (float) (wa * a.getZ() + wb * b.getZ()),
+                (float) (wa * a.getW() + wb * b.getW())
+        ));
     }
 
     @Test

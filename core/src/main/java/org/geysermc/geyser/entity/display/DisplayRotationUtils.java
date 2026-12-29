@@ -65,8 +65,10 @@ public final class DisplayRotationUtils {
     }
 
     /**
-     * Normalizes a quaternion to unit length, falling back to {@link Quaternionf#IDENTITY}
-     * on null, non-finite, or degenerate inputs so Bedrock SLERP always receives valid unit quaternions.
+     * Normalizes a quaternion to unit length in the canonical {@code w >= 0} hemisphere,
+     * falling back to {@link Quaternionf#IDENTITY} on null, non-finite, or degenerate inputs.
+     * Keeping {@code w >= 0} allows Bedrock Molang to reconstruct {@code w = sqrt(max(0, 1 - x^2 - y^2 - z^2))}
+     * from only the {@code (x, y, z)} properties.
      */
     public static Quaternionf normalizeQuaternion(@Nullable Quaternionf quaternion) {
         if (quaternion == null) {
@@ -84,11 +86,14 @@ public final class DisplayRotationUtils {
             return Quaternionf.IDENTITY;
         }
         double invNorm = 1.0 / Math.sqrt(normSq);
+        if (w < 0.0) {
+            invNorm = -invNorm;
+        }
         return Quaternionf.from(
-                (float) (x * invNorm),
-                (float) (y * invNorm),
-                (float) (z * invNorm),
-                (float) (w * invNorm)
+                (float) snapNearZero(x * invNorm),
+                (float) snapNearZero(y * invNorm),
+                (float) snapNearZero(z * invNorm),
+                (float) snapNearZero(w * invNorm)
         );
     }
 

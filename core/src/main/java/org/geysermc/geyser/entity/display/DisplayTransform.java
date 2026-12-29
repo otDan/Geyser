@@ -33,8 +33,31 @@ import org.cloudburstmc.math.vector.Vector3f;
  * Bedrock {@code rightitem} grip neutralizer tables baked into {@code GeyserIntegratedPack}.
  */
 public final class DisplayTransform {
-    public record PostTransform(Vector3f translation, Vector3f bedrockEulerRotation, Vector3f scale) {
-        public static final PostTransform IDENTITY = new PostTransform(Vector3f.ZERO, Vector3f.ZERO, Vector3f.ONE);
+
+    /**
+     * Context/block inner transform {@code T(translation) * R(rotation) * (scale * I)}.
+     * <p>
+     * Because {@code scale} is uniform and quaternion SLERP is bi-invariant under right-multiplication
+     * by a constant rotation, {@code rotation} and {@code scale} fold cleanly into the base
+     * {@code right_rot} and {@code scale} bones, leaving only {@code postRotationTranslation}
+     * ({@code R^-1 * translation / scale}) for the {@code post_trans} bone.
+     */
+    public record PostTransform(
+            Vector3f translation,
+            Quaternionf rotation,
+            float scale,
+            Vector3f postRotationTranslation
+    ) {
+        public PostTransform(Vector3f translation, Quaternionf rotation, float scale) {
+            this(
+                    translation,
+                    DisplayRotationUtils.normalizeQuaternion(rotation),
+                    scale,
+                    computePostRotationTranslation(translation, DisplayRotationUtils.normalizeQuaternion(rotation), scale)
+            );
+        }
+
+        public static final PostTransform IDENTITY = new PostTransform(Vector3f.ZERO, Quaternionf.IDENTITY, 1.0f);
 
         /**
          * Java {@code BlockDisplay} geometry spans {@code [0, 0, 0]..[1, 1, 1]} in post-transform
@@ -42,9 +65,20 @@ public final class DisplayTransform {
          */
         public static final PostTransform BLOCK_DISPLAY = new PostTransform(
                 Vector3f.from(0.5f, 0.5f, 0.5f),
-                Vector3f.ZERO,
-                Vector3f.ONE
+                Quaternionf.IDENTITY,
+                1.0f
         );
+
+        public Vector3f bedrockEulerRotation() {
+            return DisplayRotationUtils.toBedrockEulerDegrees(rotation);
+        }
+
+        private static Vector3f computePostRotationTranslation(Vector3f translation, Quaternionf unitRotation, float scale) {
+            if (scale == 0.0f || translation.equals(Vector3f.ZERO)) {
+                return Vector3f.ZERO;
+            }
+            return unitRotation.conjugate().rotate(translation).div(scale);
+        }
     }
 
     /**
@@ -173,34 +207,30 @@ public final class DisplayTransform {
         Quaternionf wieldRotation = DisplayRotationUtils.fromBedrockEulerDegrees(Vector3f.from(-90.0f, 0.0f, 90.0f));
         // Outer Java Y=180 composed with scale [1, -1, -1] (orientation Rx(180)) yields Rz(180).
         Quaternionf combined = Quaternionf.fromAngleDegAxis(180.0f, 0.0f, 0.0f, 1.0f).mul(wieldRotation.conjugate());
-        return new PostTransform(
-                Vector3f.from(-0.5f / 16.0f, -0.2f / 16.0f, 2.9f / 16.0f),
-                DisplayRotationUtils.toBedrockEulerDegrees(combined),
-                Vector3f.ONE
-        );
+        return new PostTransform(Vector3f.from(-0.5f / 16.0f, -0.2f / 16.0f, 2.9f / 16.0f), combined, 1.0f);
     }
 
     private static PostTransform blockItemContextTransform(DisplayContext context) {
         // Combine ItemDisplayRenderer outer Y=180 with Mojang block/block.json display entries.
         return switch (context) {
             case THIRD_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 2.5f / 16.0f, 0.0f), 75.0f, 45.0f, 0.0f, Vector3f.from(0.375f, 0.375f, 0.375f), true);
+                    composedJavaTransform(Vector3f.from(0.0f, 2.5f / 16.0f, 0.0f), 75.0f, 45.0f, 0.0f, 0.375f, true);
             case THIRD_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 2.5f / 16.0f, 0.0f), 75.0f, 45.0f, 0.0f, Vector3f.from(0.375f, 0.375f, 0.375f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 2.5f / 16.0f, 0.0f), 75.0f, 45.0f, 0.0f, 0.375f, false);
             case FIRST_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 225.0f, 0.0f, Vector3f.from(0.4f, 0.4f, 0.4f), true);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 225.0f, 0.0f, 0.4f, true);
             case FIRST_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 45.0f, 0.0f, Vector3f.from(0.4f, 0.4f, 0.4f), false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 45.0f, 0.0f, 0.4f, false);
             case GUI ->
-                    composedJavaTransform(Vector3f.ZERO, 30.0f, 225.0f, 0.0f, Vector3f.from(0.625f, 0.625f, 0.625f), false);
+                    composedJavaTransform(Vector3f.ZERO, 30.0f, 225.0f, 0.0f, 0.625f, false);
             case GROUND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, Vector3f.from(0.25f, 0.25f, 0.25f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.25f, false);
             case FIXED ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, Vector3f.from(0.5f, 0.5f, 0.5f), false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 0.5f, false);
             case ON_SHELF ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 180.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 180.0f, 0.0f, 1.0f, false);
             case NONE, HEAD ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
         };
     }
 
@@ -208,34 +238,34 @@ public final class DisplayTransform {
         // Combine ItemDisplayRenderer outer Y=180 with Mojang item/generated.json display entries.
         return switch (context) {
             case THIRD_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 1.0f / 16.0f), 0.0f, 0.0f, 0.0f, Vector3f.from(0.55f, 0.55f, 0.55f), true);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 1.0f / 16.0f), 0.0f, 0.0f, 0.0f, 0.55f, true);
             case THIRD_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 1.0f / 16.0f), 0.0f, 0.0f, 0.0f, Vector3f.from(0.55f, 0.55f, 0.55f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 1.0f / 16.0f), 0.0f, 0.0f, 0.0f, 0.55f, false);
             case FIRST_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, Vector3f.from(0.68f, 0.68f, 0.68f), true);
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, 0.68f, true);
             case FIRST_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, Vector3f.from(0.68f, 0.68f, 0.68f), false);
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, 0.68f, false);
             case HEAD ->
-                    composedJavaTransform(Vector3f.from(0.0f, 13.0f / 16.0f, 7.0f / 16.0f), 0.0f, 180.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.from(0.0f, 13.0f / 16.0f, 7.0f / 16.0f), 0.0f, 180.0f, 0.0f, 1.0f, false);
             case GROUND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, Vector3f.from(0.5f, 0.5f, 0.5f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.5f, false);
             case FIXED, ON_SHELF ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 180.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 180.0f, 0.0f, 1.0f, false);
             case NONE, GUI ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
         };
     }
 
     private static PostTransform handheldItemContextTransform(DisplayContext context) {
         return switch (context) {
             case THIRD_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, -55.0f, Vector3f.from(0.85f, 0.85f, 0.85f), true);
+                    composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, -55.0f, 0.85f, true);
             case THIRD_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.5f / 16.0f), 0.0f, -90.0f, 55.0f, Vector3f.from(0.85f, 0.85f, 0.85f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.5f / 16.0f), 0.0f, -90.0f, 55.0f, 0.85f, false);
             case FIRST_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, 90.0f, -25.0f, Vector3f.from(0.68f, 0.68f, 0.68f), true);
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, 90.0f, -25.0f, 0.68f, true);
             case FIRST_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, Vector3f.from(0.68f, 0.68f, 0.68f), false);
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, 0.68f, false);
             default -> flatItemContextTransform(context);
         };
     }
@@ -244,19 +274,19 @@ public final class DisplayTransform {
         // Combine ItemDisplayRenderer outer Y=180 with Mojang item/template_skull.json display entries.
         return switch (context) {
             case GUI ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 30.0f, 45.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 30.0f, 45.0f, 0.0f, 1.0f, false);
             case FIXED ->
-                    composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.0f), 0.0f, 180.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.0f), 0.0f, 180.0f, 0.0f, 1.0f, false);
             case ON_SHELF ->
-                    composedJavaTransform(Vector3f.from(0.0f, 8.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, Vector3f.from(2.0f, 2.0f, 2.0f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 8.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 2.0f, false);
             case GROUND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, Vector3f.from(0.5f, 0.5f, 0.5f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.5f, false);
             case THIRD_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 45.0f, 45.0f, 0.0f, Vector3f.from(0.5f, 0.5f, 0.5f), false);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 45.0f, 45.0f, 0.0f, 0.5f, false);
             case THIRD_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 45.0f, 45.0f, 0.0f, Vector3f.from(0.5f, 0.5f, 0.5f), true);
+                    composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 45.0f, 45.0f, 0.0f, 0.5f, true);
             case NONE, HEAD, FIRST_PERSON_LEFT_HAND, FIRST_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, Vector3f.ONE, false);
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
         };
     }
 
@@ -271,28 +301,28 @@ public final class DisplayTransform {
                     );
             case THIRD_PERSON_RIGHT_HAND ->
                     composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(11.0f / 16.0f, 1.0f / 16.0f, -2.0f / 16.0f), 0.0f, 60.0f, 0.0f, Vector3f.ONE, false),
+                            composedJavaTransform(Vector3f.from(11.0f / 16.0f, 1.0f / 16.0f, -2.0f / 16.0f), 0.0f, 60.0f, 0.0f, 1.0f, false),
                             TRIDENT_UPRIGHT_ROT,
                             TRIDENT_WIELD_CENTER_BLOCKS,
                             1.0f
                     );
             case THIRD_PERSON_LEFT_HAND ->
                     composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(3.0f / 16.0f, 1.0f / 16.0f, 12.0f / 16.0f), 0.0f, 60.0f, 0.0f, Vector3f.ONE, true),
+                            composedJavaTransform(Vector3f.from(3.0f / 16.0f, 1.0f / 16.0f, 12.0f / 16.0f), 0.0f, 60.0f, 0.0f, 1.0f, true),
                             TRIDENT_UPRIGHT_ROT,
                             TRIDENT_WIELD_CENTER_BLOCKS,
                             1.0f
                     );
             case FIRST_PERSON_RIGHT_HAND ->
                     composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(-3.0f / 16.0f, 1.0f / 16.0f, 1.0f / 16.0f), 0.0f, -90.0f, 25.0f, Vector3f.ONE, false),
+                            composedJavaTransform(Vector3f.from(-3.0f / 16.0f, 1.0f / 16.0f, 1.0f / 16.0f), 0.0f, -90.0f, 25.0f, 1.0f, false),
                             TRIDENT_UPRIGHT_ROT,
                             TRIDENT_WIELD_CENTER_BLOCKS,
                             1.0f
                     );
             case FIRST_PERSON_LEFT_HAND ->
                     composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(13.0f / 16.0f, 1.0f / 16.0f, 1.0f / 16.0f), 0.0f, 90.0f, -25.0f, Vector3f.ONE, true),
+                            composedJavaTransform(Vector3f.from(13.0f / 16.0f, 1.0f / 16.0f, 1.0f / 16.0f), 0.0f, 90.0f, -25.0f, 1.0f, true),
                             TRIDENT_UPRIGHT_ROT,
                             TRIDENT_WIELD_CENTER_BLOCKS,
                             1.0f
@@ -310,13 +340,13 @@ public final class DisplayTransform {
     private static PostTransform crossbowItemContextTransform(DisplayContext context) {
         PostTransform base = switch (context) {
             case THIRD_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 0.1f / 16.0f, -3.0f / 16.0f), -90.0f, 0.0f, -60.0f, Vector3f.from(0.9f, 0.9f, 0.9f), false);
+                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 0.1f / 16.0f, -3.0f / 16.0f), -90.0f, 0.0f, -60.0f, 0.9f, false);
             case THIRD_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 0.1f / 16.0f, -3.0f / 16.0f), -90.0f, 0.0f, 30.0f, Vector3f.from(0.9f, 0.9f, 0.9f), true);
+                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 0.1f / 16.0f, -3.0f / 16.0f), -90.0f, 0.0f, 30.0f, 0.9f, true);
             case FIRST_PERSON_RIGHT_HAND ->
-                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), -90.0f, 0.0f, -55.0f, Vector3f.from(0.68f, 0.68f, 0.68f), false);
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), -90.0f, 0.0f, -55.0f, 0.68f, false);
             case FIRST_PERSON_LEFT_HAND ->
-                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), -90.0f, 0.0f, 35.0f, Vector3f.from(0.68f, 0.68f, 0.68f), true);
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), -90.0f, 0.0f, 35.0f, 0.68f, true);
             default -> flatItemContextTransform(context);
         };
         return composeAttachableTransform(base, CROSSBOW_NEUTRAL_ROT, CROSSBOW_WIELD_CENTER_BLOCKS, 1.0f);
@@ -328,16 +358,15 @@ public final class DisplayTransform {
             Vector3f attachableCenterBlocks,
             float extraScale
     ) {
-        Quaternionf ctxRot = DisplayRotationUtils.fromBedrockEulerDegrees(context.bedrockEulerRotation());
-        Quaternionf combinedRot = ctxRot.mul(attachableNeutralRot);
-        Vector3f combinedScale = context.scale().mul(extraScale);
+        Quaternionf combinedRot = context.rotation().mul(attachableNeutralRot);
+        float combinedScale = context.scale() * extraScale;
         Vector3f scaledCenter = attachableCenterBlocks.mul(combinedScale);
         Vector3f combinedTrans = context.translation().sub(combinedRot.rotate(scaledCenter));
-        return new PostTransform(combinedTrans, DisplayRotationUtils.toBedrockEulerDegrees(combinedRot), combinedScale);
+        return new PostTransform(combinedTrans, combinedRot, combinedScale);
     }
 
     private static PostTransform composedJavaTransform(
-            Vector3f translation, float rxDeg, float ryDeg, float rzDeg, Vector3f scale, boolean leftHand
+            Vector3f translation, float rxDeg, float ryDeg, float rzDeg, float scale, boolean leftHand
     ) {
         // ItemDisplayRenderer applies POSITIVE_Y(180) before ItemTransform#apply(leftHand):
         // T(i*x, y, z) * R_XYZ(rx, i*ry, i*rz) * S where i = leftHand ? -1 : 1.
@@ -345,6 +374,6 @@ public final class DisplayTransform {
         Vector3f adjustedTranslation = Vector3f.from(sign * translation.getX(), translation.getY(), translation.getZ());
         Vector3f worldTranslation = DisplayRotationUtils.composeJavaItemDisplayTranslation(adjustedTranslation);
         Quaternionf combined = DisplayRotationUtils.composeJavaItemDisplayRotation(rxDeg, sign * ryDeg, sign * rzDeg);
-        return new PostTransform(worldTranslation, DisplayRotationUtils.toBedrockEulerDegrees(combined), scale);
+        return new PostTransform(worldTranslation, combined, scale);
     }
 }

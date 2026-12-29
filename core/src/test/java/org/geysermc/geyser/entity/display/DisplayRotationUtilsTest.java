@@ -44,16 +44,20 @@ public class DisplayRotationUtilsTest {
     }
 
     @Test
-    void normalizeQuaternionHandlesDegenerateInputs() {
+    void normalizeQuaternionHandlesDegenerateInputsAndCanonicalizesHemisphere() {
         assertEquals(Quaternionf.IDENTITY, DisplayRotationUtils.normalizeQuaternion(null));
         assertEquals(Quaternionf.IDENTITY, DisplayRotationUtils.normalizeQuaternion(Quaternionf.from(0.0f, 0.0f, 0.0f, 0.0f)));
         assertEquals(Quaternionf.IDENTITY, DisplayRotationUtils.normalizeQuaternion(Quaternionf.from(Float.NaN, 0.0f, 0.0f, 1.0f)));
 
-        Quaternionf scaled = Quaternionf.fromAngleDegAxis(90.0f, 0.0f, 1.0f, 0.0f).mul(3.0f);
-        Quaternionf unit = DisplayRotationUtils.normalizeQuaternion(scaled);
+        Quaternionf scaledNegativeW = Quaternionf.fromAngleDegAxis(90.0f, 0.0f, 1.0f, 0.0f).mul(-3.0f);
+        Quaternionf unit = DisplayRotationUtils.normalizeQuaternion(scaledNegativeW);
         float normSq = unit.getX() * unit.getX() + unit.getY() * unit.getY()
                 + unit.getZ() * unit.getZ() + unit.getW() * unit.getW();
         assertEquals(1.0f, normSq, 1e-5f);
+        assertEquals(unit.getW(), Math.abs(unit.getW()), 1e-6f);
+        double reconstructedW = Math.sqrt(Math.max(0.0, 1.0
+                - unit.getX() * unit.getX() - unit.getY() * unit.getY() - unit.getZ() * unit.getZ()));
+        assertEquals(unit.getW(), reconstructedW, 1e-5f);
     }
 
     @Test

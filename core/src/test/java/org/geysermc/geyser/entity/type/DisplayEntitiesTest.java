@@ -129,33 +129,42 @@ public class DisplayEntitiesTest {
 
             when(gameplayConfig.enableIntegratedPack()).thenReturn(true);
             CustomBedrockEntityDefinition def = registerCustomDisplayEntity();
-            assertEquals(31, def.registeredProperties().getProperties().size());
+            assertEquals(20, def.registeredProperties().getProperties().size());
 
             GeyserEntityPropertyManager mgr = new GeyserEntityPropertyManager(def.registeredProperties());
-            DisplayEntityProperties.applyBaseProperties(
+            DisplayEntityProperties.applyProperties(
                     mgr, Billboard.CENTER, 725.0f, Float.NaN,
                     Vector3f.from(5000.0f, -5000.0f, 1.5f),
-                    Quaternionf.fromAngleDegAxis(90.0f, 0.0f, 1.0f, 0.0f).mul(3.0f),
+                    Quaternionf.fromAngleDegAxis(90.0f, 0.0f, 1.0f, 0.0f).mul(-3.0f),
                     Vector3f.from(2500.0f, -2500.0f, 2.0f),
                     Quaternionf.from(Float.NaN, 0.0f, 0.0f, 1.0f),
-                    999.0f, -999.0f, 2_000_000, 500.0f
+                    DisplayTransform.PostTransform.IDENTITY,
+                    DisplayItemPose.FLAT_ITEM,
+                    99_999, -999.0f, 2_000_000, 99_999
             );
-            DisplayEntityProperties.applyInnerTransform(mgr, DisplayTransform.PostTransform.IDENTITY, DisplayItemPose.FLAT_ITEM);
 
             List<IntEntityProperty> ints = new ArrayList<>();
             List<FloatEntityProperty> floats = new ArrayList<>();
             mgr.applyIntProperties(ints);
             mgr.applyFloatProperties(floats);
 
-            assertEquals(Billboard.CENTER.ordinal(), intProp(def, ints, "billboard"));
-            assertEquals(DisplayEntityProperties.MAX_INTERP_SEQ, intProp(def, ints, "interp_seq"));
-            assertEquals(DisplayItemPose.FLAT_ITEM.id(), intProp(def, ints, "item_pose"));
+            int flags = intProp(def, ints, "flags");
+            assertEquals(Billboard.CENTER.ordinal(), flags & 0x3);
+            assertEquals(DisplayItemPose.FLAT_ITEM.id(), (flags >> 2) & 0x7);
+            assertEquals(DisplayEntityProperties.MAX_INTERP_SEQ, flags >> 5);
+
+            int durations = intProp(def, ints, "durations");
+            assertEquals(DisplayEntityProperties.MAX_DURATION_TICKS, durations & 0xFFF);
+            assertEquals(DisplayEntityProperties.MAX_DURATION_TICKS, (durations >> 12) & 0xFFF);
+
             assertEquals(1000.0f, floatProp(def, floats, "tx"), 1e-4f);
             assertEquals(-1000.0f, floatProp(def, floats, "ty"), 1e-4f);
             assertEquals(5.0f, floatProp(def, floats, "yaw"), 1e-4f);
             assertEquals(0.0f, floatProp(def, floats, "pitch"), 1e-4f);
-            assertEquals(1.0f, floatProp(def, floats, "rqw"), 1e-4f);
-            assertEquals(DisplayEntityProperties.MAX_INTERP_SECONDS, floatProp(def, floats, "interp_dur"), 1e-4f);
+            assertEquals(0.0f, floatProp(def, floats, "rqx"), 1e-4f);
+            assertEquals(0.0f, floatProp(def, floats, "rqy"), 1e-4f);
+            assertEquals(0.0f, floatProp(def, floats, "rqz"), 1e-4f);
+            assertEquals(-DisplayEntityProperties.MAX_INTERP_DELAY_SECONDS, floatProp(def, floats, "interp_delay"), 1e-4f);
         });
     }
 
@@ -218,7 +227,8 @@ public class DisplayEntitiesTest {
 
                 List<BedrockPacket> firstBatch = drainPackets(context);
                 assertEquals(1, firstBatch.stream().filter(SetEntityDataPacket.class::isInstance).count());
-                assertEquals(0.0f, floatProp(customDef, lastOf(firstBatch, SetEntityDataPacket.class).getProperties().getFloatProperties(), "interp_dur"), 1e-5f);
+                int firstDurs = intProp(customDef, lastOf(firstBatch, SetEntityDataPacket.class).getProperties().getIntProperties(), "durations");
+                assertEquals(0, firstDurs & 0xFFF);
                 assertEquals(bedrockSword, lastOf(firstBatch, MobEquipmentPacket.class).getItem());
 
                 // Second batch triggers client-side interpolation with delay and increments interp_seq.
@@ -228,9 +238,19 @@ public class DisplayEntitiesTest {
                 item.updateBedrockMetadata();
 
                 var animProps = lastOf(drainPackets(context), SetEntityDataPacket.class).getProperties();
-                assertEquals(1.0f, floatProp(customDef, animProps.getFloatProperties(), "interp_dur"), 1e-5f);
+                int animDurs = intProp(customDef, animProps.getIntProperties(), "durations");
+                int animFlags = intProp(customDef, animProps.getIntProperties(), "flags");
+                assertEquals(20, animDurs & 0xFFF);
+                assertEquals(5, (animDurs >> 12) & 0xFFF);
                 assertEquals(0.2f, floatProp(customDef, animProps.getFloatProperties(), "interp_delay"), 1e-5f);
-                assertEquals(2, intProp(customDef, animProps.getIntProperties(), "interp_seq"));
+                assertEquals(2, animFlags >> 5);
+
+                // Changing display context alone bumps interp_seq so the client latches folded context scale/rot.
+                item.setDisplayType(new ByteEntityMetadata(24, MetadataTypes.BYTE, (byte) 7)); // GROUND (scale 0.5)
+                item.updateBedrockMetadata();
+                var ctxProps = lastOf(drainPackets(context), SetEntityDataPacket.class).getProperties();
+                assertEquals(3, intProp(customDef, ctxProps.getIntProperties(), "flags") >> 5);
+                assertEquals(0.5f, floatProp(customDef, ctxProps.getFloatProperties(), "sx"), 1e-4f);
 
                 // Rotation updates keep displayYaw/displayPitch intact and skip redundant delta packets on pure rotation.
                 item.updateHeadLookRotation(0.0f);

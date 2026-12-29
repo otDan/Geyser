@@ -63,11 +63,12 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
     private long interpolationStartNanos = Long.MIN_VALUE;
     private boolean startInterpolationTriggered;
     private int interpolationSeq;
-    private float effectiveInterpDurationSeconds;
+    private int effectiveInterpDurationTicks;
     private float effectiveInterpDelaySeconds;
 
     private boolean displayPropertiesDirty;
     private boolean transformDirty;
+    private boolean innerTransformDirty;
     private boolean shadowDirty;
     private boolean metadataBatchPending;
     private boolean receivedInitialMetadata;
@@ -249,6 +250,8 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
             if (displayPropertiesDirty) {
                 if (transformDirty) {
                     advanceInterpolationTiming();
+                } else if (innerTransformDirty) {
+                    advanceInnerTransformTiming();
                 }
                 if (metadataBatchPending) {
                     receivedInitialMetadata = true;
@@ -351,6 +354,17 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
         }
     }
 
+    /**
+     * Marks that the item or display context changed, requiring a new {@code interp_seq}
+     * so the client latches the folded context rotation and scale immediately.
+     */
+    protected void markInnerTransformDirty() {
+        if (usesCustomDisplayEntity()) {
+            innerTransformDirty = true;
+            markDisplayPropertiesDirty();
+        }
+    }
+
     protected void markShadowDirty() {
         if (usesCustomDisplayEntity()) {
             shadowDirty = true;
@@ -380,10 +394,11 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
             if (metadataBatchPending) {
                 receivedInitialMetadata = true;
             }
-            effectiveInterpDurationSeconds = 0.0f;
+            effectiveInterpDurationTicks = 0;
             effectiveInterpDelaySeconds = 0.0f;
             startInterpolationTriggered = false;
             transformDirty = false;
+            innerTransformDirty = false;
             displayPropertiesDirty = false;
             shadowDirty = false;
             metadataBatchPending = false;
@@ -400,35 +415,57 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
         int durationTicks = getTransformationInterpolationDuration();
         if (!receivedInitialMetadata || durationTicks <= 0) {
             // Match Java Display: the first metadata batch after spawn initializes the render state directly.
-            effectiveInterpDurationSeconds = 0.0f;
+            effectiveInterpDurationTicks = 0;
             effectiveInterpDelaySeconds = 0.0f;
         } else if (startInterpolationTriggered) {
-            effectiveInterpDurationSeconds = durationTicks * DisplayEntityProperties.SECONDS_PER_TICK;
+            effectiveInterpDurationTicks = durationTicks;
             effectiveInterpDelaySeconds = getInterpolationDelay() * DisplayEntityProperties.SECONDS_PER_TICK;
         } else if (interpolationStartNanos != Long.MIN_VALUE) {
             double durSec = durationTicks * (double) DisplayEntityProperties.SECONDS_PER_TICK;
             double elapsedSec = (System.nanoTime() - interpolationStartNanos) * 1e-9;
             if (elapsedSec < durSec) {
-                effectiveInterpDurationSeconds = (float) durSec;
+                effectiveInterpDurationTicks = durationTicks;
                 effectiveInterpDelaySeconds = (float) -elapsedSec;
             } else {
-                effectiveInterpDurationSeconds = 0.0f;
+                effectiveInterpDurationTicks = 0;
                 effectiveInterpDelaySeconds = 0.0f;
             }
         } else {
-            effectiveInterpDurationSeconds = 0.0f;
+            effectiveInterpDurationTicks = 0;
             effectiveInterpDelaySeconds = 0.0f;
         }
         interpolationSeq = (interpolationSeq % DisplayEntityProperties.MAX_INTERP_SEQ) + 1;
         startInterpolationTriggered = false;
         transformDirty = false;
+        innerTransformDirty = false;
+    }
+
+    private void advanceInnerTransformTiming() {
+        // Context/item changes fold into right_rot and scale, so bump interp_seq to latch immediately.
+        int durationTicks = getTransformationInterpolationDuration();
+        if (receivedInitialMetadata && durationTicks > 0 && interpolationStartNanos != Long.MIN_VALUE) {
+            double durSec = durationTicks * (double) DisplayEntityProperties.SECONDS_PER_TICK;
+            double elapsedSec = (System.nanoTime() - interpolationStartNanos) * 1e-9;
+            if (elapsedSec < durSec) {
+                effectiveInterpDurationTicks = durationTicks;
+                effectiveInterpDelaySeconds = (float) -elapsedSec;
+            } else {
+                effectiveInterpDurationTicks = 0;
+                effectiveInterpDelaySeconds = 0.0f;
+            }
+        } else {
+            effectiveInterpDurationTicks = 0;
+            effectiveInterpDelaySeconds = 0.0f;
+        }
+        interpolationSeq = (interpolationSeq % DisplayEntityProperties.MAX_INTERP_SEQ) + 1;
+        innerTransformDirty = false;
     }
 
     private void syncCustomDisplayProperties() {
         if (!usesCustomDisplayEntity()) {
             return;
         }
-        DisplayEntityProperties.applyBaseProperties(
+        DisplayEntityProperties.applyProperties(
                 propertyManager,
                 getBillboard(),
                 displayYaw,
@@ -437,12 +474,13 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
                 getLeftRotation(),
                 getBaseScale(),
                 getRightRotation(),
-                effectiveInterpDurationSeconds,
+                currentInnerTransform(),
+                currentItemPose(),
+                effectiveInterpDurationTicks,
                 effectiveInterpDelaySeconds,
                 interpolationSeq,
-                getPosRotInterpolationDuration() * DisplayEntityProperties.SECONDS_PER_TICK
+                getPosRotInterpolationDuration()
         );
-        DisplayEntityProperties.applyInnerTransform(propertyManager, currentInnerTransform(), currentItemPose());
         updateShadowMetadata();
     }
 

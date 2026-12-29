@@ -97,7 +97,7 @@ public class ItemDisplayEntity extends EquipmentDisplayEntity {
             this.itemPose = DisplayItemPose.classify(session, stack, mapping, this.displayedItem);
             this.specialItem = DisplayItemPose.classifySpecialItem(mapping);
         }
-        markDisplayPropertiesDirty();
+        markInnerTransformDirty();
         updateMainHand();
     }
 
@@ -107,6 +107,6 @@ public class ItemDisplayEntity extends EquipmentDisplayEntity {
             return;
         }
         this.displayContext = newContext;
-        markDisplayPropertiesDirty();
+        markInnerTransformDirty();
     }
 }
