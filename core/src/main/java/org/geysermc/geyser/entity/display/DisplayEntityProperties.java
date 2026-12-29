@@ -45,16 +45,18 @@ import org.geysermc.geyser.registry.Registries;
  * Registers the {@code geyser:display} custom Bedrock entity and its 20 entity properties
  * (backed by {@code GeyserIntegratedPack}) and applies clamped property snapshots.
  * <p>
- * Packed integer properties stay within 24 bits ({@code <= 16,777,215}) so Bedrock Molang's
- * 32-bit IEEE-754 float evaluator decodes every bit without precision loss.
+ * Packed integer properties stay within 19 bits ({@code <= 524,287}) so Bedrock Molang's
+ * 32-bit IEEE-754 float evaluator decodes every bit without precision loss and both
+ * properties remain below Bedrock's recommended {@code +-1,000,000} integer threshold.
  */
 public final class DisplayEntityProperties {
     public static final Identifier DISPLAY_ENTITY_ID = Identifier.of("geyser", "display");
 
-    public static final int MAX_INTERP_SEQ = 65_535;
-    public static final int MAX_DURATION_TICKS = 4_095;
-    public static final int MAX_FLAGS = (MAX_INTERP_SEQ << 5) | (7 << 2) | 3; // 2,097,151 (21 bits)
-    public static final int MAX_DURATIONS = (MAX_DURATION_TICKS << 12) | MAX_DURATION_TICKS; // 16,777,215 (24 bits)
+    public static final int MAX_INTERP_SEQ = 16_383;
+    public static final int MAX_INTERP_DURATION_TICKS = 4_095;
+    public static final int MAX_POS_ROT_DURATION_TICKS = 127;
+    public static final int MAX_FLAGS = (MAX_INTERP_SEQ << 5) | (7 << 2) | 3; // 524,287 (19 bits)
+    public static final int MAX_DURATIONS = (MAX_POS_ROT_DURATION_TICKS << 12) | MAX_INTERP_DURATION_TICKS; // 524,287 (19 bits)
     public static final float MAX_INTERP_DELAY_SECONDS = 300.0f;
     public static final float SECONDS_PER_TICK = 0.05f;
 
@@ -155,8 +157,8 @@ public final class DisplayEntityProperties {
     }
 
     /**
-     * Packs {@code billboard} (2 bits), {@code itemPose} (3 bits), and {@code interpSeq} (16 bits)
-     * into a single 21-bit integer for {@code geyser:flags}.
+     * Packs {@code billboard} (2 bits), {@code itemPose} (3 bits), and {@code interpSeq} (14 bits)
+     * into a single 19-bit integer for {@code geyser:flags}.
      */
     public static int packFlags(DisplayBaseEntity.Billboard billboard, DisplayItemPose itemPose, int interpSeq) {
         int bb = Math.max(0, Math.min(3, billboard.ordinal()));
@@ -167,11 +169,12 @@ public final class DisplayEntityProperties {
 
     /**
      * Packs transformation interpolation duration (12 bits, ticks) and position/rotation
-     * interpolation duration (12 bits, ticks) into a single 24-bit integer for {@code geyser:durations}.
+     * interpolation duration (7 bits, ticks; vanilla Java caps {@code teleport_duration} at 59)
+     * into a single 19-bit integer for {@code geyser:durations}.
      */
     public static int packDurations(int interpDurationTicks, int posRotDurationTicks) {
-        int interp = Math.max(0, Math.min(MAX_DURATION_TICKS, interpDurationTicks));
-        int posRot = Math.max(0, Math.min(MAX_DURATION_TICKS, posRotDurationTicks));
+        int interp = Math.max(0, Math.min(MAX_INTERP_DURATION_TICKS, interpDurationTicks));
+        int posRot = Math.max(0, Math.min(MAX_POS_ROT_DURATION_TICKS, posRotDurationTicks));
         return interp | (posRot << 12);
     }
 

@@ -152,10 +152,12 @@ public class DisplayEntitiesTest {
             assertEquals(Billboard.CENTER.ordinal(), flags & 0x3);
             assertEquals(DisplayItemPose.FLAT_ITEM.id(), (flags >> 2) & 0x7);
             assertEquals(DisplayEntityProperties.MAX_INTERP_SEQ, flags >> 5);
+            assertTrue(DisplayEntityProperties.MAX_FLAGS <= 1_000_000);
 
             int durations = intProp(def, ints, "durations");
-            assertEquals(DisplayEntityProperties.MAX_DURATION_TICKS, durations & 0xFFF);
-            assertEquals(DisplayEntityProperties.MAX_DURATION_TICKS, (durations >> 12) & 0xFFF);
+            assertEquals(DisplayEntityProperties.MAX_INTERP_DURATION_TICKS, durations & 0xFFF);
+            assertEquals(DisplayEntityProperties.MAX_POS_ROT_DURATION_TICKS, (durations >> 12) & 0x7F);
+            assertTrue(DisplayEntityProperties.MAX_DURATIONS <= 1_000_000);
 
             assertEquals(1000.0f, floatProp(def, floats, "tx"), 1e-4f);
             assertEquals(-1000.0f, floatProp(def, floats, "ty"), 1e-4f);
