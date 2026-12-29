@@ -42,23 +42,43 @@ public class DisplayTransformTest {
 
     @Test
     void poseAndSpecialItemClassificationCoversAllTwelveBedrockGrips() {
+        ItemData blockItemData = ItemData.builder().blockDefinition(mock(BlockDefinition.class)).count(1).build();
+
         assertEquals(DisplayItemPose.FLAT_ITEM, DisplayItemPose.classify(null, null, ItemMapping.AIR, ItemData.AIR));
-        assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, ItemMapping.AIR,
-                ItemData.builder().blockDefinition(mock(BlockDefinition.class)).count(1).build()));
-        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.PLAYER_HEAD, true), ItemData.AIR));
-        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.CREEPER_HEAD, true), ItemData.AIR));
+        assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, ItemMapping.AIR, blockItemData));
+        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.PLAYER_HEAD, true), blockItemData));
+        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.CREEPER_HEAD, true), blockItemData));
+        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.DRAGON_HEAD, true), blockItemData));
         assertEquals(DisplayItemPose.SHIELD, DisplayItemPose.classify(null, null, mapping(Items.SHIELD, false), ItemData.AIR));
         assertEquals(DisplayItemPose.TRIDENT, DisplayItemPose.classify(null, null, mapping(Items.TRIDENT, false), ItemData.AIR));
         assertEquals(DisplayItemPose.CROSSBOW, DisplayItemPose.classify(null, null, mapping(Items.CROSSBOW, false), ItemData.AIR));
         assertEquals(DisplayItemPose.SPEAR, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SPEAR, false), ItemData.AIR));
-        assertEquals(DisplayItemPose.DECORATED_POT, DisplayItemPose.classify(null, null, mapping(Items.DECORATED_POT, true), ItemData.AIR));
-        assertEquals(DisplayItemPose.POINTED_DRIPSTONE, DisplayItemPose.classify(null, null, mapping(Items.POINTED_DRIPSTONE, true), ItemData.AIR));
+        // Special Bedrock block-items must keep their dedicated hand poses even when carrying a BlockDefinition.
+        assertEquals(DisplayItemPose.DECORATED_POT, DisplayItemPose.classify(null, null, mapping(Items.DECORATED_POT, true), blockItemData));
+        assertEquals(DisplayItemPose.POINTED_DRIPSTONE, DisplayItemPose.classify(null, null, mapping(Items.POINTED_DRIPSTONE, true), blockItemData));
         assertEquals(DisplayItemPose.ARROW, DisplayItemPose.classify(null, null, mapping(Items.SPECTRAL_ARROW, false), ItemData.AIR));
         assertEquals(DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.classify(null, null, mapping(Items.SPYGLASS, false), ItemData.AIR));
         assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SWORD, false), ItemData.AIR));
         assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DEBUG_STICK, false), ItemData.AIR));
 
+        // 2D flat-sprite Bedrock block-items classify as FLAT_ITEM even with a BlockDefinition,
+        // while 3D cubes / panes / full-block lanterns stay BLOCK.
+        for (Item flatBlock : new Item[]{
+                Items.TORCH, Items.POPPY, Items.OAK_SAPLING, Items.IRON_BARS, Items.LANTERN,
+                Items.RAIL, Items.AMETHYST_CLUSTER, Items.COBWEB, Items.BARRIER, Items.LIGHT
+        }) {
+            assertEquals(DisplayItemPose.FLAT_ITEM, DisplayItemPose.classify(null, null, mapping(flatBlock, true), blockItemData),
+                    flatBlock.javaKey().value());
+        }
+        for (Item cubeBlock : new Item[]{
+                Items.STONE, Items.GLASS_PANE, Items.SEA_LANTERN, Items.JACK_O_LANTERN, Items.MANGROVE_ROOTS
+        }) {
+            assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, mapping(cubeBlock, true), blockItemData),
+                    cubeBlock.javaKey().value());
+        }
+
         assertEquals(DisplayItemPose.SpecialItem.SKULL, DisplayItemPose.classifySpecialItem(mapping(Items.PLAYER_HEAD, true)));
+        assertEquals(DisplayItemPose.SpecialItem.DRAGON_HEAD, DisplayItemPose.classifySpecialItem(mapping(Items.DRAGON_HEAD, true)));
         assertEquals(DisplayItemPose.SpecialItem.SHIELD, DisplayItemPose.classifySpecialItem(mapping(Items.SHIELD, false)));
         assertEquals(DisplayItemPose.SpecialItem.TRIDENT, DisplayItemPose.classifySpecialItem(mapping(Items.TRIDENT, false)));
         assertEquals(DisplayItemPose.SpecialItem.CROSSBOW, DisplayItemPose.classifySpecialItem(mapping(Items.CROSSBOW, false)));
@@ -91,6 +111,10 @@ public class DisplayTransformTest {
         DisplayTransform.PostTransform skullFixed = DisplayTransform.forItem(
                 DisplayContext.FIXED, DisplayItemPose.PLAYER_HEAD, DisplayItemPose.SpecialItem.SKULL);
         assertVec(Vector3f.from(0.0f, 0.25f, 0.0f), skullFixed.translation(), 1e-5f);
+
+        DisplayTransform.PostTransform dragonGui = DisplayTransform.forItem(
+                DisplayContext.GUI, DisplayItemPose.PLAYER_HEAD, DisplayItemPose.SpecialItem.DRAGON_HEAD);
+        assertEquals(0.6f, dragonGui.scale(), 1e-5f);
 
         assertVec(Vector3f.from(0.5f, 0.5f, 0.5f), DisplayTransform.PostTransform.BLOCK_DISPLAY.translation(), 1e-5f);
         assertVec(Vector3f.from(0.5f, 0.5f, 0.5f), DisplayTransform.PostTransform.BLOCK_DISPLAY.postRotationTranslation(), 1e-5f);

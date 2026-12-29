@@ -99,6 +99,7 @@ public final class DisplayTransform {
         return switch (specialItem) {
             case SHIELD -> shieldItemContextTransform(context);
             case SKULL -> skullItemContextTransform(context);
+            case DRAGON_HEAD -> dragonHeadContextTransform(context);
             case TRIDENT -> tridentItemContextTransform(context);
             case CROSSBOW -> crossbowItemContextTransform(context);
             case SPEAR -> spearItemContextTransform(context);
@@ -217,6 +218,19 @@ public final class DisplayTransform {
                     composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 45.0f, 45.0f, 0.0f, 0.5f, true);
             case NONE, HEAD, FIRST_PERSON_LEFT_HAND, FIRST_PERSON_RIGHT_HAND ->
                     composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
+        };
+    }
+
+    private static PostTransform dragonHeadContextTransform(DisplayContext context) {
+        // Mojang item/dragon_head.json display overrides (inherits item/template_skull).
+        return switch (context) {
+            case GUI ->
+                    composedJavaTransform(Vector3f.from(-2.0f / 16.0f, 2.0f / 16.0f, 0.0f), 30.0f, 45.0f, 0.0f, 0.6f, false);
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, -1.0f / 16.0f, 2.0f / 16.0f), 0.0f, 180.0f, 0.0f, 0.5f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, -1.0f / 16.0f, 2.0f / 16.0f), 0.0f, 180.0f, 0.0f, 0.5f, true);
+            default -> skullItemContextTransform(context);
         };
     }
 

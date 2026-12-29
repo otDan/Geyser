@@ -42,6 +42,8 @@ import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponents;
 
+import java.util.Set;
+
 /**
  * Classifies how Bedrock's {@code rightitem} renderer grips an equipped item so
  * {@code geyser:display}'s {@code animation.geyser.display.hand} keyframe table can neutralize
@@ -78,6 +80,24 @@ public enum DisplayItemPose {
     }
 
     /**
+     * Vanilla blocks that carry a Bedrock {@code BlockDefinition} yet are rendered by Bedrock's
+     * {@code rightitem} renderer as 2D flat sprites rather than 3D block cubes.
+     */
+    private static final Set<String> FLAT_BLOCK_ITEMS = Set.of(
+            "allium", "amethyst_cluster", "azure_bluet", "bamboo", "barrier", "bell",
+            "blue_orchid", "brown_mushroom", "bush", "cactus_flower", "candle", "cobweb",
+            "copper_lantern", "cornflower", "crimson_roots", "dandelion", "dead_bush",
+            "fern", "firefly_bush", "frogspawn", "glow_lichen", "golden_dandelion",
+            "hanging_roots", "ladder", "lantern", "large_fern", "leaf_litter", "lever",
+            "light", "lilac", "lily_of_the_valley", "lily_pad", "mangrove_propagule",
+            "oxeye_daisy", "pale_hanging_moss", "peony", "pink_petals", "pitcher_plant",
+            "poppy", "rail", "red_mushroom", "resin_clump", "rose_bush", "sculk_vein",
+            "sea_pickle", "seagrass", "sniffer_egg", "soul_lantern", "sunflower", "torch",
+            "torchflower", "tripwire_hook", "turtle_egg", "vine", "warped_roots",
+            "wildflowers", "wither_rose"
+    );
+
+    /**
      * Items whose Java {@code ItemTransform} display definitions differ from the generic
      * {@code block/block}, {@code item/generated}, or {@code item/handheld} templates.
      */
@@ -88,6 +108,7 @@ public enum DisplayItemPose {
         CROSSBOW,
         SPEAR,
         SKULL,
+        DRAGON_HEAD,
         BANNER,
         DECORATED_POT,
         POINTED_DRIPSTONE,
@@ -103,9 +124,6 @@ public enum DisplayItemPose {
     ) {
         Item javaItem = mapping != null && mapping != ItemMapping.AIR ? mapping.getJavaItem() : null;
 
-        if (translatedItem != null && translatedItem.getBlockDefinition() != null) {
-            return javaItem != null && isSkullItem(javaItem) ? PLAYER_HEAD : BLOCK;
-        }
         if (translatedItem != null && translatedItem.getDefinition() != null) {
             DisplayItemPose customPose = classifyCustomItem(javaItem, translatedItem.getDefinition());
             if (customPose != null) {
@@ -113,9 +131,12 @@ public enum DisplayItemPose {
             }
         }
         if (javaItem == null) {
-            return FLAT_ITEM;
+            return translatedItem != null && translatedItem.getBlockDefinition() != null ? BLOCK : FLAT_ITEM;
         }
 
+        // Check special Bedrock rightitem grips before the generic block check because items
+        // such as skulls, decorated_pot, and pointed_dripstone carry a Bedrock BlockDefinition
+        // while using dedicated hand transforms.
         if (isSkullItem(javaItem)) {
             return PLAYER_HEAD;
         }
@@ -147,7 +168,10 @@ public enum DisplayItemPose {
         if (javaItem == Items.SPYGLASS) {
             return ATTACHABLE_3D;
         }
-        if (mapping.isBlock()) {
+        if (isFlatBlockItem(path)) {
+            return FLAT_ITEM;
+        }
+        if ((translatedItem != null && translatedItem.getBlockDefinition() != null) || mapping.isBlock()) {
             return BLOCK;
         }
         if (isHandEquipped(session, stack, javaItem)) {
@@ -174,6 +198,9 @@ public enum DisplayItemPose {
         if (path.endsWith("_spear")) {
             return SpecialItem.SPEAR;
         }
+        if (javaItem == Items.DRAGON_HEAD) {
+            return SpecialItem.DRAGON_HEAD;
+        }
         if (isSkullItem(javaItem)) {
             return SpecialItem.SKULL;
         }
@@ -193,6 +220,25 @@ public enum DisplayItemPose {
             return SpecialItem.SPYGLASS;
         }
         return SpecialItem.NONE;
+    }
+
+    private static boolean isFlatBlockItem(String path) {
+        return FLAT_BLOCK_ITEMS.contains(path)
+                || path.endsWith("_sapling")
+                || path.endsWith("_rail")
+                || path.endsWith("_candle")
+                || path.endsWith("_bars")
+                || path.endsWith("_chain")
+                || path.endsWith("_copper_lantern")
+                || path.endsWith("_torch")
+                || path.endsWith("_coral")
+                || path.endsWith("_coral_fan")
+                || path.endsWith("_tulip")
+                || path.endsWith("_fungus")
+                || path.endsWith("_vines")
+                || path.endsWith("_grass")
+                || path.endsWith("_amethyst_bud")
+                || path.endsWith("_eyeblossom");
     }
 
     private static @Nullable DisplayItemPose classifyCustomItem(@Nullable Item javaItem, ItemDefinition definition) {
