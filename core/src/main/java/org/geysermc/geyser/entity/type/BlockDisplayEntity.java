@@ -25,7 +25,9 @@
 
 package org.geysermc.geyser.entity.type;
 
+import com.google.common.collect.Iterables;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag;
@@ -47,6 +49,8 @@ import org.geysermc.geyser.registry.type.GeyserBedrockBlock;
 import org.geysermc.geyser.registry.type.ItemMapping;
 import org.geysermc.geyser.registry.type.ItemMappings;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.IntEntityMetadata;
+
+import java.util.Collection;
 
 /**
  * Translates Java {@code minecraft:block_display} entities to {@code geyser:display}
@@ -109,9 +113,19 @@ public class BlockDisplayEntity extends EquipmentDisplayEntity {
             this.displayedItem = ItemData.AIR;
         } else {
             ItemDefinition itemDefinition = resolveBlockItemDefinition(javaBlockStateId, blockState, bedrockBlock);
-            this.displayedItem = itemDefinition != null && !ItemDefinition.AIR.equals(itemDefinition)
-                    ? ItemData.builder().definition(itemDefinition).blockDefinition(bedrockBlock).count(1).build()
-                    : ItemData.AIR;
+            if (itemDefinition != null && !ItemDefinition.AIR.equals(itemDefinition)) {
+                ItemData.Builder builder = ItemData.builder()
+                        .definition(itemDefinition)
+                        .blockDefinition(bedrockBlock)
+                        .count(1);
+                NbtMap stateCacheTag = customBlockStateCacheTag(javaBlockStateId, bedrockBlock);
+                if (stateCacheTag != null) {
+                    builder.tag(stateCacheTag);
+                }
+                this.displayedItem = builder.build();
+            } else {
+                this.displayedItem = ItemData.AIR;
+            }
         }
 
         markDisplayPropertiesDirty();
@@ -132,6 +146,27 @@ public class BlockDisplayEntity extends EquipmentDisplayEntity {
 
     private static boolean isAirBlock(BlockState blockState) {
         return blockState.is(Blocks.AIR) || blockState.is(Blocks.CAVE_AIR) || blockState.is(Blocks.VOID_AIR);
+    }
+
+    private @Nullable NbtMap customBlockStateCacheTag(int javaBlockStateId, GeyserBedrockBlock bedrockBlock) {
+        String bedrockName = bedrockBlock.getState() != null ? bedrockBlock.getState().getString("name") : null;
+        if (bedrockName == null || bedrockName.startsWith("minecraft:")) {
+            return null;
+        }
+        ItemMappings itemMappings = session.getItemMappings();
+        if (itemMappings == null || itemMappings.getItemDefinitions() == null || itemMappings.getItemDefinitions().isEmpty()) {
+            return null;
+        }
+        // Bedrock caches the first held-item mesh per item definition and reuses it across custom block states;
+        // attaching a distinct chargedItem key per Java state ID forces a separate client mesh per state.
+        Collection<ItemDefinition> items = itemMappings.getItemDefinitions().values();
+        String loadedItem = Iterables.get(items, Math.floorMod(javaBlockStateId, items.size())).getIdentifier();
+        return NbtMap.builder()
+                .putCompound("chargedItem", NbtMap.builder()
+                        .putString("Name", loadedItem)
+                        .putByte("Count", (byte) 1)
+                        .build())
+                .build();
     }
 
     private @Nullable ItemDefinition resolveBlockItemDefinition(

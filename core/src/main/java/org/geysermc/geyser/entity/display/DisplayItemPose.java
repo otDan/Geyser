@@ -26,8 +26,11 @@
 package org.geysermc.geyser.entity.display;
 
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
 import org.geysermc.geyser.item.Items;
+import org.geysermc.geyser.item.type.BannerItem;
 import org.geysermc.geyser.item.type.CrossbowItem;
 import org.geysermc.geyser.item.type.FishingRodItem;
 import org.geysermc.geyser.item.type.Item;
@@ -41,14 +44,26 @@ import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponen
 
 /**
  * Classifies how Bedrock's {@code rightitem} renderer grips an equipped item so
- * {@code geyser:display}'s {@code neut_*} bones can neutralize the implicit hand transform.
- * Ordinal IDs match {@code q.property('geyser:item_pose')} in {@code GeyserIntegratedPack}.
+ * {@code geyser:display}'s {@code animation.geyser.display.hand} keyframe table can neutralize
+ * the implicit hand transform.
+ * <p>
+ * IDs match keyframes {@code 0.0..12.0} in {@code GeyserIntegratedPack}'s
+ * {@code animations/display.animation.json}.
  */
 public enum DisplayItemPose {
-    BLOCK(0),
-    FLAT_ITEM(1),
-    HAND_EQUIPPED(2),
-    ATTACHABLE_3D(3);
+    FLAT_ITEM(0),
+    HAND_EQUIPPED(1),
+    BLOCK(2),
+    ARROW(3),
+    PLAYER_HEAD(4),
+    POINTED_DRIPSTONE(5),
+    DECORATED_POT(6),
+    CROSSBOW(7),
+    SHIELD(8),
+    TRIDENT(9),
+    SPEAR(10),
+    BANNER(11),
+    ATTACHABLE_3D(12);
 
     public static final DisplayItemPose[] VALUES = values();
 
@@ -63,15 +78,21 @@ public enum DisplayItemPose {
     }
 
     /**
-     * Items whose Java display transforms or Bedrock attachable animations require
-     * specialized context offsets beyond the standard block/generated/handheld models.
+     * Items whose Java {@code ItemTransform} display definitions differ from the generic
+     * {@code block/block}, {@code item/generated}, or {@code item/handheld} templates.
      */
     public enum SpecialItem {
         NONE,
         SHIELD,
         TRIDENT,
         CROSSBOW,
-        SKULL
+        SPEAR,
+        SKULL,
+        BANNER,
+        DECORATED_POT,
+        POINTED_DRIPSTONE,
+        BOW,
+        SPYGLASS
     }
 
     public static DisplayItemPose classify(
@@ -80,22 +101,54 @@ public enum DisplayItemPose {
             @Nullable ItemMapping mapping,
             @Nullable ItemData translatedItem
     ) {
+        Item javaItem = mapping != null && mapping != ItemMapping.AIR ? mapping.getJavaItem() : null;
+
         if (translatedItem != null && translatedItem.getBlockDefinition() != null) {
-            return BLOCK;
+            return javaItem != null && isSkullItem(javaItem) ? PLAYER_HEAD : BLOCK;
         }
-        if (mapping == null || mapping == ItemMapping.AIR) {
+        if (translatedItem != null && translatedItem.getDefinition() != null) {
+            DisplayItemPose customPose = classifyCustomItem(javaItem, translatedItem.getDefinition());
+            if (customPose != null) {
+                return customPose;
+            }
+        }
+        if (javaItem == null) {
             return FLAT_ITEM;
         }
 
-        Item javaItem = mapping.getJavaItem();
-        if (mapping.isBlock() || isSkullItem(javaItem)) {
-            return BLOCK;
+        if (isSkullItem(javaItem)) {
+            return PLAYER_HEAD;
         }
-        if (javaItem instanceof ShieldItem
-                || javaItem instanceof CrossbowItem
-                || javaItem == Items.TRIDENT
-                || javaItem == Items.SPYGLASS) {
+        if (javaItem == Items.DECORATED_POT) {
+            return DECORATED_POT;
+        }
+        if (javaItem instanceof ShieldItem) {
+            return SHIELD;
+        }
+        if (javaItem == Items.TRIDENT) {
+            return TRIDENT;
+        }
+        if (javaItem instanceof CrossbowItem) {
+            return CROSSBOW;
+        }
+        String path = javaItem.javaKey().value();
+        if (path.endsWith("_spear")) {
+            return SPEAR;
+        }
+        if (javaItem instanceof BannerItem || path.endsWith("_banner")) {
+            return BANNER;
+        }
+        if (javaItem == Items.POINTED_DRIPSTONE || javaItem == Items.SULFUR_SPIKE) {
+            return POINTED_DRIPSTONE;
+        }
+        if (javaItem == Items.SPECTRAL_ARROW || javaItem == Items.TIPPED_ARROW) {
+            return ARROW;
+        }
+        if (javaItem == Items.SPYGLASS) {
             return ATTACHABLE_3D;
+        }
+        if (mapping.isBlock()) {
+            return BLOCK;
         }
         if (isHandEquipped(session, stack, javaItem)) {
             return HAND_EQUIPPED;
@@ -108,7 +161,7 @@ public enum DisplayItemPose {
             return SpecialItem.NONE;
         }
         Item javaItem = mapping.getJavaItem();
-        if (javaItem == Items.SHIELD) {
+        if (javaItem instanceof ShieldItem) {
             return SpecialItem.SHIELD;
         }
         if (javaItem == Items.TRIDENT) {
@@ -117,10 +170,48 @@ public enum DisplayItemPose {
         if (javaItem instanceof CrossbowItem) {
             return SpecialItem.CROSSBOW;
         }
+        String path = javaItem.javaKey().value();
+        if (path.endsWith("_spear")) {
+            return SpecialItem.SPEAR;
+        }
         if (isSkullItem(javaItem)) {
             return SpecialItem.SKULL;
         }
+        if (javaItem instanceof BannerItem || path.endsWith("_banner")) {
+            return SpecialItem.BANNER;
+        }
+        if (javaItem == Items.DECORATED_POT) {
+            return SpecialItem.DECORATED_POT;
+        }
+        if (javaItem == Items.POINTED_DRIPSTONE || javaItem == Items.SULFUR_SPIKE) {
+            return SpecialItem.POINTED_DRIPSTONE;
+        }
+        if (javaItem == Items.BOW) {
+            return SpecialItem.BOW;
+        }
+        if (javaItem == Items.SPYGLASS) {
+            return SpecialItem.SPYGLASS;
+        }
         return SpecialItem.NONE;
+    }
+
+    private static @Nullable DisplayItemPose classifyCustomItem(@Nullable Item javaItem, ItemDefinition definition) {
+        if (!definition.isComponentBased() || definition.getComponentData() == null) {
+            return null;
+        }
+        NbtMap components = definition.getComponentData().getCompound("components");
+        if (components == null || components.isEmpty()) {
+            return null;
+        }
+        NbtMap properties = components.getCompound("item_properties");
+        if (components.containsKey("minecraft:block_placer")
+                && (properties == null || !properties.containsKey("minecraft:icon"))) {
+            return javaItem != null && isSkullItem(javaItem) ? PLAYER_HEAD : BLOCK;
+        }
+        if (properties != null && properties.containsKey("hand_equipped")) {
+            return properties.getBoolean("hand_equipped") ? HAND_EQUIPPED : FLAT_ITEM;
+        }
+        return null;
     }
 
     private static boolean isSkullItem(Item javaItem) {
@@ -152,8 +243,7 @@ public enum DisplayItemPose {
                 || path.endsWith("_pickaxe")
                 || path.endsWith("_axe")
                 || path.endsWith("_shovel")
-                || path.endsWith("_hoe")
-                || path.endsWith("_spear")) {
+                || path.endsWith("_hoe")) {
             return true;
         }
         if (session != null && stack != null) {

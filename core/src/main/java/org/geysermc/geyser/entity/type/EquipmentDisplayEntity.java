@@ -27,11 +27,11 @@ package org.geysermc.geyser.entity.type;
 
 import lombok.Getter;
 import org.cloudburstmc.math.vector.Vector3f;
-import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ContainerId;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.cloudburstmc.protocol.bedrock.packet.AddEntityPacket;
 import org.cloudburstmc.protocol.bedrock.packet.MobEquipmentPacket;
 import org.geysermc.geyser.entity.display.DisplayEntityProperties;
 import org.geysermc.geyser.entity.display.DisplayItemPose;
@@ -39,6 +39,7 @@ import org.geysermc.geyser.entity.display.DisplayShadow;
 import org.geysermc.geyser.entity.display.DisplayTransform;
 import org.geysermc.geyser.entity.spawn.EntitySpawnContext;
 import org.geysermc.geyser.entity.type.player.SessionPlayerEntity;
+import org.geysermc.geyser.impl.entity.HitboxImpl;
 
 import java.util.Objects;
 
@@ -47,7 +48,8 @@ import java.util.Objects;
  * <p>
  * When {@code GeyserIntegratedPack} is active, renders the item or block through the custom
  * {@code geyser:display} entity's {@code rightitem} slot with entity-property transforms,
- * client-side SLERP interpolation, ground shadows, and {@code view_range} culling.
+ * client-side SLERP interpolation, smooth multi-tick {@code teleport_duration} stepping,
+ * ground shadows, and {@code view_range} culling.
  * Falls back cleanly to a vanilla Bedrock entity when the integrated pack is unavailable.
  */
 public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implements Tickable {
@@ -59,6 +61,9 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
     private float displayYaw;
     @Getter
     private float displayPitch;
+
+    private Vector3f shownPosition;
+    private int positionStepsLeft;
 
     private long interpolationStartNanos = Long.MIN_VALUE;
     private boolean startInterpolationTriggered;
@@ -83,6 +88,7 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
         super(context);
         this.displayYaw = context.yaw();
         this.displayPitch = context.pitch();
+        this.shownPosition = context.position();
         if (usesCustomDisplayEntity()) {
             super.setYaw(0.0f);
             super.setPitch(0.0f);
@@ -108,7 +114,7 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
             metadata.put(EntityDataTypes.SCALE, 1.0f);
             metadata.put(EntityDataTypes.WIDTH, 0.0f);
             metadata.put(EntityDataTypes.HEIGHT, 0.0f);
-            metadata.put(EntityDataTypes.HITBOX, NbtMap.EMPTY);
+            metadata.put(EntityDataTypes.HITBOX, HitboxImpl.DISABLED);
             metadata.put(EntityDataTypes.VARIANT, 0);
             metadata.put(EntityDataTypes.MARK_VARIANT, 0);
             // Keep the carrier geometry (ground shadow quad) hidden until an active shadow is resolved;
@@ -120,6 +126,23 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
             setFlag(EntityFlag.HIDDEN_WHEN_INVISIBLE, false);
             setFlag(EntityFlag.NO_AI, true);
         }
+    }
+
+    @Override
+    public void addAdditionalSpawnData(AddEntityPacket addEntityPacket) {
+        super.addAdditionalSpawnData(addEntityPacket);
+        if (usesCustomDisplayEntity()) {
+            addEntityPacket.getMetadata().remove(EntityDataTypes.COLOR);
+        }
+    }
+
+    @Override
+    protected Vector3f spawnPosition(Vector3f packetPosition) {
+        Vector3f resolved = super.spawnPosition(packetPosition);
+        if (usesCustomDisplayEntity()) {
+            shownPosition = resolved;
+        }
+        return resolved;
     }
 
     @Override
@@ -149,8 +172,9 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
     @Override
     public Vector3f bedrockPosition() {
         if (usesCustomDisplayEntity()) {
-            // The translate bone owns baseTranslation in geyser:display.
-            return super.bedrockPosition().sub(getBaseTranslation());
+            // The translate bone owns baseTranslation in geyser:display; shownPosition tracks
+            // multi-tick teleport_duration stepping.
+            return shownPosition != null ? shownPosition : position;
         }
         return super.bedrockPosition();
     }
@@ -169,30 +193,22 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
     }
 
     @Override
+    public void setVehicle(Entity vehicle) {
+        if (usesCustomDisplayEntity() && vehicle == null && this.vehicle != null) {
+            // Dismount moves start from the mount's current location rather than the pre-ride position.
+            shownPosition = this.vehicle.position();
+            positionStepsLeft = 0;
+        }
+        super.setVehicle(vehicle);
+    }
+
+    @Override
     public void moveRelativeRaw(double relX, double relY, double relZ, float yaw, float pitch, float headYaw, boolean isOnGround) {
         if (!usesCustomDisplayEntity()) {
             super.moveRelativeRaw(relX, relY, relZ, yaw, pitch, headYaw, isOnGround);
             return;
         }
-        boolean moved = relX != 0.0 || relY != 0.0 || relZ != 0.0;
-        boolean rotChanged = Float.compare(this.displayYaw, yaw) != 0 || Float.compare(this.displayPitch, pitch) != 0;
-        this.displayYaw = yaw;
-        this.displayPitch = pitch;
-        super.setYaw(0.0f);
-        super.setPitch(0.0f);
-        super.setHeadYaw(0.0f);
-        if (moved || isOnGround != this.onGround) {
-            super.moveRelativeRaw(relX, relY, relZ, 0.0f, 0.0f, 0.0f, isOnGround);
-        }
-        boolean shadowChanged = moved && updateShadowMetadata();
-        if (rotChanged) {
-            displayPropertiesDirty = true;
-            if (valid) {
-                updateBedrockMetadata();
-            }
-        } else if (shadowChanged && valid) {
-            updateBedrockMetadata();
-        }
+        moveAbsoluteRaw(position.add(relX, relY, relZ), yaw, pitch, headYaw, isOnGround, false);
     }
 
     @Override
@@ -201,15 +217,35 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
             super.moveAbsoluteRaw(position, yaw, pitch, headYaw, isOnGround, teleported);
             return;
         }
-        boolean posChanged = !Objects.equals(this.position, position);
+        boolean posChanged = !Objects.equals(this.position, position)
+                || (positionStepsLeft == 0 && !Objects.equals(position, shownPosition));
         boolean rotChanged = Float.compare(this.displayYaw, yaw) != 0 || Float.compare(this.displayPitch, pitch) != 0;
+        boolean groundChanged = isOnGround != this.onGround;
         this.displayYaw = yaw;
         this.displayPitch = pitch;
         super.setYaw(0.0f);
         super.setPitch(0.0f);
         super.setHeadYaw(0.0f);
-        boolean effectiveTeleport = teleported && getPosRotInterpolationDuration() <= 0;
-        super.moveAbsoluteRaw(position, 0.0f, 0.0f, 0.0f, isOnGround, effectiveTeleport);
+        setOnGround(isOnGround);
+
+        if (posChanged) {
+            setPosition(position);
+            if (!valid) {
+                shownPosition = position;
+                positionStepsLeft = 0;
+            } else {
+                int posRotDur = getPosRotInterpolationDuration();
+                // Bedrock always smooths non-teleported moves over 3 ticks, so longer teleport_durations
+                // are stepped evenly over (duration - 2) ticks; far teleports (>64 blocks) snap immediately.
+                positionStepsLeft = (teleported || posRotDur <= 0) ? 1 : Math.max(1, posRotDur - 2);
+                if (positionStepsLeft == 1) {
+                    stepPosition(teleported || posRotDur <= 0);
+                }
+            }
+        } else if (groundChanged && valid) {
+            super.moveAbsoluteRaw(position, 0.0f, 0.0f, 0.0f, isOnGround, false);
+        }
+
         boolean shadowChanged = posChanged && updateShadowMetadata();
         if (rotChanged) {
             displayPropertiesDirty = true;
@@ -237,6 +273,7 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
     public void despawnEntity() {
         culledByViewRange = false;
         spawnedOnce = false;
+        positionStepsLeft = 0;
         super.despawnEntity();
     }
 
@@ -279,8 +316,13 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
     @Override
     public void tick() {
         syncViewRangeVisibility();
-        if (valid && usesCustomDisplayEntity() && hasActiveShadowConfig() && updateShadowMetadata()) {
-            updateBedrockMetadata();
+        if (valid && usesCustomDisplayEntity()) {
+            if (positionStepsLeft > 0) {
+                stepPosition(false);
+            }
+            if (hasActiveShadowConfig() && updateShadowMetadata()) {
+                updateBedrockMetadata();
+            }
         }
     }
 
@@ -389,11 +431,22 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
         session.sendUpstreamPacket(handPacket);
     }
 
+    private void stepPosition(boolean snap) {
+        Vector3f current = shownPosition != null ? shownPosition : position;
+        shownPosition = positionStepsLeft <= 1
+                ? position
+                : current.add(position.sub(current).div(positionStepsLeft));
+        positionStepsLeft = Math.max(0, positionStepsLeft - 1);
+        super.moveAbsoluteRaw(position, 0.0f, 0.0f, 0.0f, isOnGround(), snap);
+    }
+
     private void spawnToBedrock() {
         if (usesCustomDisplayEntity()) {
             if (metadataBatchPending) {
                 receivedInitialMetadata = true;
             }
+            shownPosition = position;
+            positionStepsLeft = 0;
             effectiveInterpDurationTicks = 0;
             effectiveInterpDelaySeconds = 0.0f;
             startInterpolationTriggered = false;
@@ -530,6 +583,7 @@ public abstract class EquipmentDisplayEntity extends DisplayBaseEntity implement
         boolean visible = isWithinViewRange();
         if (!visible && valid) {
             culledByViewRange = true;
+            positionStepsLeft = 0;
             super.despawnEntity();
         } else if (visible && culledByViewRange && !valid) {
             culledByViewRange = false;

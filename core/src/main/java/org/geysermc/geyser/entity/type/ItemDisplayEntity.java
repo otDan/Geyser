@@ -27,7 +27,6 @@ package org.geysermc.geyser.entity.type;
 
 import lombok.Getter;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
@@ -37,6 +36,7 @@ import org.geysermc.geyser.entity.display.DisplayEntityProperties;
 import org.geysermc.geyser.entity.display.DisplayItemPose;
 import org.geysermc.geyser.entity.display.DisplayTransform;
 import org.geysermc.geyser.entity.spawn.EntitySpawnContext;
+import org.geysermc.geyser.impl.entity.HitboxImpl;
 import org.geysermc.geyser.registry.type.ItemMapping;
 import org.geysermc.geyser.translator.item.ItemTranslator;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.EntityMetadata;
@@ -61,7 +61,7 @@ public class ItemDisplayEntity extends EquipmentDisplayEntity {
     protected void initializeMetadata() {
         super.initializeMetadata();
         if (!usesCustomDisplayEntity()) {
-            metadata.put(EntityDataTypes.HITBOX, NbtMap.EMPTY);
+            metadata.put(EntityDataTypes.HITBOX, HitboxImpl.DISABLED);
             setFlag(EntityFlag.INVISIBLE, true);
             setFlag(EntityFlag.HAS_COLLISION, false);
             setFlag(EntityFlag.HAS_GRAVITY, false);

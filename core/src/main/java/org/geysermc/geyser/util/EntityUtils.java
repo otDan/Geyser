@@ -57,6 +57,9 @@ import org.geysermc.geyser.entity.properties.type.StringEnumProperty;
 import org.geysermc.geyser.entity.type.BoatEntity;
 import org.geysermc.geyser.entity.type.ChestBoatEntity;
 import org.geysermc.geyser.entity.type.Entity;
+import org.geysermc.geyser.entity.type.EquipmentDisplayEntity;
+import org.geysermc.geyser.entity.type.InteractionEntity;
+import org.geysermc.geyser.entity.type.LivingEntity;
 import org.geysermc.geyser.entity.type.TextDisplayEntity;
 import org.geysermc.geyser.entity.type.living.ArmorStandEntity;
 import org.geysermc.geyser.entity.type.living.animal.AnimalEntity;
@@ -196,6 +199,9 @@ public final class EntityUtils {
 
                 // Mark the text display as requiring an update
                 textDisplay.setDisplayDataDirty();
+            } else if (passenger instanceof EquipmentDisplayEntity && (mount instanceof LivingEntity || mount instanceof InteractionEntity)) {
+                // Java places displays on top of living and interaction mounts.
+                yOffset = mount.getBoundingBoxHeight();
             }
             switch (mount.getEntityType()) {
                 case CAMEL -> {
@@ -280,7 +286,8 @@ public final class EntityUtils {
         } else {
             passenger.getMetadata().put(EntityDataTypes.SEAT_LOCK_RIDER_ROTATION, false);
             passenger.getMetadata().put(EntityDataTypes.SEAT_LOCK_RIDER_ROTATION_DEGREES, 0f);
-            passenger.getMetadata().put(EntityDataTypes.SEAT_HAS_ROTATION, false);
+            // Prevent Bedrock mounts from rotating display entities independently of the pack's yaw/billboard.
+            passenger.getMetadata().put(EntityDataTypes.SEAT_HAS_ROTATION, passenger instanceof EquipmentDisplayEntity);
             passenger.getMetadata().put(EntityDataTypes.SEAT_ROTATION_OFFSET_DEGREES, 0f);
         }
     }

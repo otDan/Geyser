@@ -29,8 +29,11 @@ import org.cloudburstmc.math.imaginary.Quaternionf;
 import org.cloudburstmc.math.vector.Vector3f;
 
 /**
- * Computes Java {@code ItemDisplayContext} and block-origin post-transforms, alongside the
- * Bedrock {@code rightitem} grip neutralizer tables baked into {@code GeyserIntegratedPack}.
+ * Computes Java {@code ItemDisplayContext} and block-origin post-transforms.
+ * <p>
+ * Bedrock's implicit {@code rightitem} hand grip transforms are neutralized on the client via
+ * {@code animation.geyser.display.hand} (keyed by {@link DisplayItemPose#id()}), so every
+ * context method below maps directly from Mojang's Java item model {@code display} definitions.
  */
 public final class DisplayTransform {
 
@@ -81,107 +84,12 @@ public final class DisplayTransform {
         }
     }
 
-    /**
-     * The transform Bedrock automatically applies to an item attached to a {@code rightitem} bone.
-     * Translation is in Bedrock model pixels and rotation is in Bedrock entity Euler degrees.
-     */
-    public record HeldTransform(Vector3f translationPixels, Vector3f rotationDegrees, float scale) {
-        public static final HeldTransform IDENTITY = new HeldTransform(Vector3f.ZERO, Vector3f.ZERO, 1.0f);
-    }
-
-    /**
-     * The bone-space values needed to cancel {@link #heldTransform(DisplayItemPose)}.
-     * These values match the {@code neut_scale}, {@code neut_rot}, and {@code neut_trans}
-     * expressions in {@code GeyserIntegratedPack}'s {@code animations/display.animation.json}.
-     */
-    public record NeutralTransform(Vector3f translationPixels, Vector3f rotationDegrees, float scale) {
-        public static final NeutralTransform IDENTITY = new NeutralTransform(Vector3f.ZERO, Vector3f.ZERO, 1.0f);
-    }
-
-    // Bedrock's rightitem applies:
-    // - flat/generated items: P * item/generated thirdperson_righthand (t=[0, 3, 1], r=[0, 0, 0], s=0.55)
-    // - handheld items (hand_equipped): legacy pre-1.9 RenderBiped (y=0.1875, s=0.625, Rx=-100, Ry=45) +
-    //   ItemRenderer (y=-0.3, s=1.5, Ry=50, Rz=335, quadOffset=[-0.9375, -0.0625, -0.03125])
-    // - blocks: legacy pre-1.9 RenderBiped (t=[0, 0.1875, -0.3125], Rx=20, Ry=45, s=0.375)
-    // - 3D attachables: their own model/binding is already in hand space
-    private static final HeldTransform FLAT_HELD = new HeldTransform(
-            DisplayRotationUtils.bedrockRightItemHeldPositionPixels(Vector3f.from(0.0f, 3.0f, 1.0f)),
-            DisplayRotationUtils.bedrockRightItemHeldEulerDegrees(0.0f, 0.0f, 0.0f),
-            0.55f
-    );
-    private static final HeldTransform HANDHELD_HELD = new HeldTransform(
-            DisplayRotationUtils.bedrockLegacyHandheldPositionPixels(
-                    0.1875f, 0.625f, -100.0f, 45.0f,
-                    -0.3f, 1.5f, 50.0f, 335.0f,
-                    -0.9375f, -0.0625f, -0.03125f
-            ),
-            DisplayRotationUtils.bedrockLegacyHandheldEulerDegrees(-100.0f, 45.0f, 50.0f, 335.0f),
-            0.625f * 1.5f
-    );
-    private static final HeldTransform BLOCK_HELD = new HeldTransform(
-            DisplayRotationUtils.bedrockLegacyBlockPositionPixels(0.1875f, -0.3125f),
-            DisplayRotationUtils.bedrockLegacyBlockEulerDegrees(20.0f, 45.0f),
-            0.375f
-    );
-
-    private static final NeutralTransform FLAT_NEUTRAL = neutralize(FLAT_HELD);
-    private static final NeutralTransform HANDHELD_NEUTRAL = neutralize(HANDHELD_HELD);
-    private static final NeutralTransform BLOCK_NEUTRAL = neutralize(BLOCK_HELD);
-
-    /**
-     * Bedrock's vanilla shield attachable runs {@code animation.shield.wield_third_person}
-     * ({@code rotation} [-90, 0, 90], {@code scale} [1, -1, -1]), while Java's shield renderer
-     * ignores the HEAD display transform and draws the shield upright at the display origin.
-     */
-    private static final PostTransform SHIELD_HEAD_TRANSFORM = createShieldHeadTransform();
-
-    private static final Vector3f TRIDENT_WIELD_CENTER_BLOCKS = Vector3f.from(0.0f, 0.0f, 0.5f / 16.0f);
-    private static final Quaternionf TRIDENT_UPRIGHT_ROT = Quaternionf.fromAngleDegAxis(-90.0f, 1.0f, 0.0f, 0.0f);
-    private static final Quaternionf TRIDENT_2D_SPRITE_ROT =
-            Quaternionf.fromAngleDegAxis(-45.0f, 0.0f, 0.0f, 1.0f).mul(TRIDENT_UPRIGHT_ROT);
-    private static final float TRIDENT_2D_SPRITE_SCALE = 0.68f;
-
-    private static final Quaternionf CROSSBOW_WIELD_ROT =
-            DisplayRotationUtils.fromBedrockEulerDegrees(Vector3f.from(0.0f, -3.0f, 3.25f));
-    private static final Vector3f CROSSBOW_WIELD_CENTER_BLOCKS = CROSSBOW_WIELD_ROT
-            .rotate(DisplayRotationUtils.worldToBedrockPosition(Vector3f.from(0.0f, -5.0f, -3.0f)))
-            .add(DisplayRotationUtils.worldToBedrockPosition(Vector3f.from(0.5f, -0.5f, -1.5f)))
-            .div(16.0f);
-    private static final Quaternionf CROSSBOW_NEUTRAL_ROT =
-            Quaternionf.fromAngleDegAxis(-139.0f, 0.0f, 0.0f, 1.0f).mul(CROSSBOW_WIELD_ROT.conjugate());
-
     private DisplayTransform() {
-    }
-
-    public static HeldTransform heldTransform(DisplayItemPose pose) {
-        return switch (pose) {
-            case BLOCK -> BLOCK_HELD;
-            case HAND_EQUIPPED -> HANDHELD_HELD;
-            case ATTACHABLE_3D -> HeldTransform.IDENTITY;
-            case FLAT_ITEM -> FLAT_HELD;
-        };
-    }
-
-    public static NeutralTransform neutralTransform(DisplayItemPose pose) {
-        return switch (pose) {
-            case BLOCK -> BLOCK_NEUTRAL;
-            case HAND_EQUIPPED -> HANDHELD_NEUTRAL;
-            case ATTACHABLE_3D -> NeutralTransform.IDENTITY;
-            case FLAT_ITEM -> FLAT_NEUTRAL;
-        };
-    }
-
-    public static NeutralTransform neutralize(HeldTransform held) {
-        return new NeutralTransform(
-                held.translationPixels().mul(-1.0f),
-                DisplayRotationUtils.inverseBedrockEulerDegrees(held.rotationDegrees()),
-                1.0f / held.scale()
-        );
     }
 
     /**
      * Resolves the Java {@code ItemDisplayRenderer} inner transform (including its outer
-     * {@code Y=180} rotation composed with standard {@code ItemDisplayContext} transforms).
+     * {@code Y=180} rotation composed with the item's {@code ItemDisplayContext} transform).
      */
     public static PostTransform forItem(
             DisplayContext context,
@@ -189,29 +97,26 @@ public final class DisplayTransform {
             DisplayItemPose.SpecialItem specialItem
     ) {
         return switch (specialItem) {
-            case SHIELD -> context == DisplayContext.HEAD
-                    ? SHIELD_HEAD_TRANSFORM
-                    : flatItemContextTransform(context);
+            case SHIELD -> shieldItemContextTransform(context);
             case SKULL -> skullItemContextTransform(context);
             case TRIDENT -> tridentItemContextTransform(context);
             case CROSSBOW -> crossbowItemContextTransform(context);
+            case SPEAR -> spearItemContextTransform(context);
+            case BANNER -> bannerItemContextTransform(context);
+            case DECORATED_POT -> decoratedPotContextTransform(context);
+            case POINTED_DRIPSTONE -> pointedDripstoneContextTransform(context);
+            case BOW -> bowItemContextTransform(context);
+            case SPYGLASS -> spyglassItemContextTransform(context);
             case NONE -> switch (pose) {
                 case BLOCK -> blockItemContextTransform(context);
                 case HAND_EQUIPPED -> handheldItemContextTransform(context);
-                case FLAT_ITEM, ATTACHABLE_3D -> flatItemContextTransform(context);
+                default -> flatItemContextTransform(context);
             };
         };
     }
 
-    private static PostTransform createShieldHeadTransform() {
-        Quaternionf wieldRotation = DisplayRotationUtils.fromBedrockEulerDegrees(Vector3f.from(-90.0f, 0.0f, 90.0f));
-        // Outer Java Y=180 composed with scale [1, -1, -1] (orientation Rx(180)) yields Rz(180).
-        Quaternionf combined = Quaternionf.fromAngleDegAxis(180.0f, 0.0f, 0.0f, 1.0f).mul(wieldRotation.conjugate());
-        return new PostTransform(Vector3f.from(-0.5f / 16.0f, -0.2f / 16.0f, 2.9f / 16.0f), combined, 1.0f);
-    }
-
     private static PostTransform blockItemContextTransform(DisplayContext context) {
-        // Combine ItemDisplayRenderer outer Y=180 with Mojang block/block.json display entries.
+        // Mojang block/block.json display entries.
         return switch (context) {
             case THIRD_PERSON_LEFT_HAND ->
                     composedJavaTransform(Vector3f.from(0.0f, 2.5f / 16.0f, 0.0f), 75.0f, 45.0f, 0.0f, 0.375f, true);
@@ -235,7 +140,7 @@ public final class DisplayTransform {
     }
 
     private static PostTransform flatItemContextTransform(DisplayContext context) {
-        // Combine ItemDisplayRenderer outer Y=180 with Mojang item/generated.json display entries.
+        // Mojang item/generated.json display entries.
         return switch (context) {
             case THIRD_PERSON_LEFT_HAND ->
                     composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 1.0f / 16.0f), 0.0f, 0.0f, 0.0f, 0.55f, true);
@@ -257,6 +162,7 @@ public final class DisplayTransform {
     }
 
     private static PostTransform handheldItemContextTransform(DisplayContext context) {
+        // Mojang item/handheld.json display entries.
         return switch (context) {
             case THIRD_PERSON_LEFT_HAND ->
                     composedJavaTransform(Vector3f.from(0.0f, 4.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, -55.0f, 0.85f, true);
@@ -270,8 +176,32 @@ public final class DisplayTransform {
         };
     }
 
+    private static PostTransform shieldItemContextTransform(DisplayContext context) {
+        // Mojang item/shield.json display entries.
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(10.0f / 16.0f, 6.0f / 16.0f, -4.0f / 16.0f), 0.0f, 90.0f, 0.0f, 1.0f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(10.0f / 16.0f, 6.0f / 16.0f, 12.0f / 16.0f), 0.0f, 90.0f, 0.0f, 1.0f, true);
+            case FIRST_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(-10.0f / 16.0f, 1.75f / 16.0f, -10.0f / 16.0f), 0.0f, 180.0f, 5.0f, 1.25f, false);
+            case FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(10.0f / 16.0f, 0.0f, -10.0f / 16.0f), 0.0f, 180.0f, 5.0f, 1.25f, true);
+            case GUI ->
+                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 3.0f / 16.0f, 0.0f), 15.0f, -25.0f, -5.0f, 0.65f, false);
+            case FIXED ->
+                    composedJavaTransform(Vector3f.from(-4.5f / 16.0f, 4.5f / 16.0f, -5.0f / 16.0f), 0.0f, 180.0f, 0.0f, 0.55f, false);
+            case ON_SHELF ->
+                    composedJavaTransform(Vector3f.from(11.0f / 16.0f, 18.5f / 16.0f, 8.7f / 16.0f), 0.0f, 0.0f, 0.0f, 1.4f, false);
+            case GROUND ->
+                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 4.0f / 16.0f, 2.0f / 16.0f), 0.0f, 0.0f, 0.0f, 0.25f, false);
+            case NONE, HEAD ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
+        };
+    }
+
     private static PostTransform skullItemContextTransform(DisplayContext context) {
-        // Combine ItemDisplayRenderer outer Y=180 with Mojang item/template_skull.json display entries.
+        // Mojang item/template_skull.json display entries.
         return switch (context) {
             case GUI ->
                     composedJavaTransform(Vector3f.from(0.0f, 3.0f / 16.0f, 0.0f), 30.0f, 45.0f, 0.0f, 1.0f, false);
@@ -291,54 +221,30 @@ public final class DisplayTransform {
     }
 
     private static PostTransform tridentItemContextTransform(DisplayContext context) {
+        // Mojang item/trident_in_hand.json display entries (Bedrock renders the 3D trident mesh in rightitem).
         return switch (context) {
-            case FIXED, GUI, GROUND, NONE, ON_SHELF ->
-                    composeAttachableTransform(
-                            flatItemContextTransform(context),
-                            TRIDENT_2D_SPRITE_ROT,
-                            TRIDENT_WIELD_CENTER_BLOCKS,
-                            TRIDENT_2D_SPRITE_SCALE
-                    );
             case THIRD_PERSON_RIGHT_HAND ->
-                    composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(11.0f / 16.0f, 1.0f / 16.0f, -2.0f / 16.0f), 0.0f, 60.0f, 0.0f, 1.0f, false),
-                            TRIDENT_UPRIGHT_ROT,
-                            TRIDENT_WIELD_CENTER_BLOCKS,
-                            1.0f
-                    );
+                    composedJavaTransform(Vector3f.from(11.0f / 16.0f, 17.0f / 16.0f, -2.0f / 16.0f), 0.0f, 60.0f, 0.0f, 1.0f, false);
             case THIRD_PERSON_LEFT_HAND ->
-                    composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(3.0f / 16.0f, 1.0f / 16.0f, 12.0f / 16.0f), 0.0f, 60.0f, 0.0f, 1.0f, true),
-                            TRIDENT_UPRIGHT_ROT,
-                            TRIDENT_WIELD_CENTER_BLOCKS,
-                            1.0f
-                    );
+                    composedJavaTransform(Vector3f.from(3.0f / 16.0f, 17.0f / 16.0f, 12.0f / 16.0f), 0.0f, 60.0f, 0.0f, 1.0f, true);
             case FIRST_PERSON_RIGHT_HAND ->
-                    composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(-3.0f / 16.0f, 1.0f / 16.0f, 1.0f / 16.0f), 0.0f, -90.0f, 25.0f, 1.0f, false),
-                            TRIDENT_UPRIGHT_ROT,
-                            TRIDENT_WIELD_CENTER_BLOCKS,
-                            1.0f
-                    );
+                    composedJavaTransform(Vector3f.from(-3.0f / 16.0f, 17.0f / 16.0f, 1.0f / 16.0f), 0.0f, -90.0f, 25.0f, 1.0f, false);
             case FIRST_PERSON_LEFT_HAND ->
-                    composeAttachableTransform(
-                            composedJavaTransform(Vector3f.from(13.0f / 16.0f, 1.0f / 16.0f, 1.0f / 16.0f), 0.0f, 90.0f, -25.0f, 1.0f, true),
-                            TRIDENT_UPRIGHT_ROT,
-                            TRIDENT_WIELD_CENTER_BLOCKS,
-                            1.0f
-                    );
-            case HEAD ->
-                    composeAttachableTransform(
-                            flatItemContextTransform(DisplayContext.HEAD),
-                            TRIDENT_UPRIGHT_ROT,
-                            TRIDENT_WIELD_CENTER_BLOCKS,
-                            1.0f
-                    );
+                    composedJavaTransform(Vector3f.from(13.0f / 16.0f, 17.0f / 16.0f, 1.0f / 16.0f), 0.0f, 90.0f, -25.0f, 1.0f, true);
+            case GUI ->
+                    composedJavaTransform(Vector3f.from(2.0f / 16.0f, 3.0f / 16.0f, 0.0f), 15.0f, -25.0f, -5.0f, 0.65f, false);
+            case FIXED ->
+                    composedJavaTransform(Vector3f.from(-2.0f / 16.0f, 4.0f / 16.0f, -5.0f / 16.0f), 0.0f, 180.0f, 0.0f, 0.5f, false);
+            case GROUND ->
+                    composedJavaTransform(Vector3f.from(4.0f / 16.0f, 4.0f / 16.0f, 2.0f / 16.0f), 0.0f, 0.0f, 0.0f, 0.25f, false);
+            case HEAD, NONE, ON_SHELF ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
         };
     }
 
     private static PostTransform crossbowItemContextTransform(DisplayContext context) {
-        PostTransform base = switch (context) {
+        // Mojang item/crossbow.json display entries (inherits item/generated).
+        return switch (context) {
             case THIRD_PERSON_RIGHT_HAND ->
                     composedJavaTransform(Vector3f.from(2.0f / 16.0f, 0.1f / 16.0f, -3.0f / 16.0f), -90.0f, 0.0f, -60.0f, 0.9f, false);
             case THIRD_PERSON_LEFT_HAND ->
@@ -349,20 +255,119 @@ public final class DisplayTransform {
                     composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), -90.0f, 0.0f, 35.0f, 0.68f, true);
             default -> flatItemContextTransform(context);
         };
-        return composeAttachableTransform(base, CROSSBOW_NEUTRAL_ROT, CROSSBOW_WIELD_CENTER_BLOCKS, 1.0f);
     }
 
-    private static PostTransform composeAttachableTransform(
-            PostTransform context,
-            Quaternionf attachableNeutralRot,
-            Vector3f attachableCenterBlocks,
-            float extraScale
-    ) {
-        Quaternionf combinedRot = context.rotation().mul(attachableNeutralRot);
-        float combinedScale = context.scale() * extraScale;
-        Vector3f scaledCenter = attachableCenterBlocks.mul(combinedScale);
-        Vector3f combinedTrans = context.translation().sub(combinedRot.rotate(scaledCenter));
-        return new PostTransform(combinedTrans, combinedRot, combinedScale);
+    private static PostTransform spearItemContextTransform(DisplayContext context) {
+        // Mojang item/spear_in_hand.json display entries (inherits item/generated).
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 2.0f / 16.0f), 5.0f, 270.0f, -40.0f, 1.7f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 2.0f / 16.0f), 5.0f, -270.0f, 40.0f, 1.7f, true);
+            case FIRST_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(3.13f / 16.0f, 2.0f / 16.0f, 0.13f / 16.0f), -20.0f, 90.0f, -35.0f, 1.36f, false);
+            case FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(3.13f / 16.0f, 2.0f / 16.0f, 0.13f / 16.0f), -20.0f, -90.0f, 35.0f, 1.36f, true);
+            default -> flatItemContextTransform(context);
+        };
+    }
+
+    private static PostTransform bannerItemContextTransform(DisplayContext context) {
+        // Mojang item/template_banner.json display entries.
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, 0.0f, 0.375f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, 0.0f, 0.375f, true);
+            case FIRST_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 90.0f, 0.0f, 0.375f, false);
+            case FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 90.0f, 0.0f, 0.375f, true);
+            case GUI ->
+                    composedJavaTransform(Vector3f.from(0.0f, -3.25f / 16.0f, 0.0f), 30.0f, 20.0f, 0.0f, 0.5325f, false);
+            case GROUND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 1.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.25f, false);
+            case HEAD ->
+                    composedJavaTransform(Vector3f.from(0.0f, 16.0f / 16.0f, 7.0f / 16.0f), 0.0f, 180.0f, 0.0f, 1.5f, false);
+            case FIXED ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 180.0f, 0.0f, 0.5f, false);
+            case NONE, ON_SHELF ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
+        };
+    }
+
+    private static PostTransform decoratedPotContextTransform(DisplayContext context) {
+        // Mojang item/decorated_pot.json display entries.
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, 0.0f, 0.375f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 2.0f / 16.0f, 0.5f / 16.0f), 0.0f, 90.0f, 0.0f, 0.375f, true);
+            case FIRST_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 90.0f, 0.0f, 0.375f, false);
+            case FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 90.0f, 0.0f, 0.375f, true);
+            case GUI ->
+                    composedJavaTransform(Vector3f.ZERO, 30.0f, 45.0f, 0.0f, 0.60f, false);
+            case GROUND ->
+                    composedJavaTransform(Vector3f.from(0.0f, 1.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 0.25f, false);
+            case HEAD ->
+                    composedJavaTransform(Vector3f.from(0.0f, 16.0f / 16.0f, 0.0f), 0.0f, 180.0f, 0.0f, 1.5f, false);
+            case FIXED ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 180.0f, 0.0f, 0.5f, false);
+            case NONE, ON_SHELF ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
+        };
+    }
+
+    private static PostTransform pointedDripstoneContextTransform(DisplayContext context) {
+        // Mojang item/pointed_dripstone.json display entries (inherits item/generated).
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(-1.0f / 16.0f, -1.0f / 16.0f, 0.0f), 0.0f, 100.0f, 0.0f, 0.9f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(-1.0f / 16.0f, -1.0f / 16.0f, 0.0f), 0.0f, 100.0f, 0.0f, 0.9f, true);
+            case FIRST_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, -2.0f / 16.0f, 0.0f), 0.0f, 100.0f, 0.0f, 0.9f, false);
+            case FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, -2.0f / 16.0f, 0.0f), 0.0f, 100.0f, 0.0f, 0.9f, true);
+            default -> flatItemContextTransform(context);
+        };
+    }
+
+    private static PostTransform bowItemContextTransform(DisplayContext context) {
+        // Mojang item/bow.json display entries (inherits item/generated).
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(-1.0f / 16.0f, -2.0f / 16.0f, 2.5f / 16.0f), -80.0f, 260.0f, -40.0f, 0.9f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(-1.0f / 16.0f, -2.0f / 16.0f, 2.5f / 16.0f), -80.0f, -280.0f, 40.0f, 0.9f, true);
+            case FIRST_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, -90.0f, 25.0f, 0.68f, false);
+            case FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(1.13f / 16.0f, 3.2f / 16.0f, 1.13f / 16.0f), 0.0f, 90.0f, -25.0f, 0.68f, true);
+            default -> flatItemContextTransform(context);
+        };
+    }
+
+    private static PostTransform spyglassItemContextTransform(DisplayContext context) {
+        // Mojang item/spyglass_in_hand.json display entries.
+        return switch (context) {
+            case THIRD_PERSON_RIGHT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, -2.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 1.0f, false);
+            case THIRD_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.from(0.0f, -2.0f / 16.0f, 0.0f), 0.0f, 0.0f, 0.0f, 1.0f, true);
+            case GROUND ->
+                    composedJavaTransform(Vector3f.ZERO, 90.0f, 0.0f, 0.0f, 1.0f, false);
+            case GUI ->
+                    composedJavaTransform(Vector3f.ZERO, -67.5f, 0.0f, 45.0f, 1.5f, false);
+            case HEAD ->
+                    composedJavaTransform(Vector3f.from(0.0f, 0.0f, -16.0f / 16.0f), 90.0f, 0.0f, 0.0f, 1.6f, false);
+            case FIXED ->
+                    composedJavaTransform(Vector3f.from(0.0f, 0.0f, -1.5f / 16.0f), 0.0f, 0.0f, 0.0f, 1.5f, false);
+            case NONE, ON_SHELF, FIRST_PERSON_RIGHT_HAND, FIRST_PERSON_LEFT_HAND ->
+                    composedJavaTransform(Vector3f.ZERO, 0.0f, 0.0f, 0.0f, 1.0f, false);
+        };
     }
 
     private static PostTransform composedJavaTransform(

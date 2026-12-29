@@ -41,42 +41,46 @@ import static org.mockito.Mockito.when;
 public class DisplayTransformTest {
 
     @Test
-    void poseAndSpecialItemClassificationCoversStandardAndSpecialItems() {
+    void poseAndSpecialItemClassificationCoversAllTwelveBedrockGrips() {
         assertEquals(DisplayItemPose.FLAT_ITEM, DisplayItemPose.classify(null, null, ItemMapping.AIR, ItemData.AIR));
         assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, ItemMapping.AIR,
                 ItemData.builder().blockDefinition(mock(BlockDefinition.class)).count(1).build()));
-        assertEquals(DisplayItemPose.BLOCK, DisplayItemPose.classify(null, null, mapping(Items.PLAYER_HEAD, true), ItemData.AIR));
-        assertEquals(DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.classify(null, null, mapping(Items.SHIELD, false), ItemData.AIR));
-        assertEquals(DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.classify(null, null, mapping(Items.TRIDENT, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.PLAYER_HEAD, true), ItemData.AIR));
+        assertEquals(DisplayItemPose.PLAYER_HEAD, DisplayItemPose.classify(null, null, mapping(Items.CREEPER_HEAD, true), ItemData.AIR));
+        assertEquals(DisplayItemPose.SHIELD, DisplayItemPose.classify(null, null, mapping(Items.SHIELD, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.TRIDENT, DisplayItemPose.classify(null, null, mapping(Items.TRIDENT, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.CROSSBOW, DisplayItemPose.classify(null, null, mapping(Items.CROSSBOW, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.SPEAR, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SPEAR, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.DECORATED_POT, DisplayItemPose.classify(null, null, mapping(Items.DECORATED_POT, true), ItemData.AIR));
+        assertEquals(DisplayItemPose.POINTED_DRIPSTONE, DisplayItemPose.classify(null, null, mapping(Items.POINTED_DRIPSTONE, true), ItemData.AIR));
+        assertEquals(DisplayItemPose.ARROW, DisplayItemPose.classify(null, null, mapping(Items.SPECTRAL_ARROW, false), ItemData.AIR));
+        assertEquals(DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.classify(null, null, mapping(Items.SPYGLASS, false), ItemData.AIR));
         assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SWORD, false), ItemData.AIR));
-        assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DIAMOND_SPEAR, false), ItemData.AIR));
         assertEquals(DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.classify(null, null, mapping(Items.DEBUG_STICK, false), ItemData.AIR));
 
         assertEquals(DisplayItemPose.SpecialItem.SKULL, DisplayItemPose.classifySpecialItem(mapping(Items.PLAYER_HEAD, true)));
         assertEquals(DisplayItemPose.SpecialItem.SHIELD, DisplayItemPose.classifySpecialItem(mapping(Items.SHIELD, false)));
         assertEquals(DisplayItemPose.SpecialItem.TRIDENT, DisplayItemPose.classifySpecialItem(mapping(Items.TRIDENT, false)));
         assertEquals(DisplayItemPose.SpecialItem.CROSSBOW, DisplayItemPose.classifySpecialItem(mapping(Items.CROSSBOW, false)));
+        assertEquals(DisplayItemPose.SpecialItem.SPEAR, DisplayItemPose.classifySpecialItem(mapping(Items.DIAMOND_SPEAR, false)));
+        assertEquals(DisplayItemPose.SpecialItem.DECORATED_POT, DisplayItemPose.classifySpecialItem(mapping(Items.DECORATED_POT, true)));
+        assertEquals(DisplayItemPose.SpecialItem.POINTED_DRIPSTONE, DisplayItemPose.classifySpecialItem(mapping(Items.POINTED_DRIPSTONE, true)));
+        assertEquals(DisplayItemPose.SpecialItem.BOW, DisplayItemPose.classifySpecialItem(mapping(Items.BOW, false)));
+        assertEquals(DisplayItemPose.SpecialItem.SPYGLASS, DisplayItemPose.classifySpecialItem(mapping(Items.SPYGLASS, false)));
         assertEquals(DisplayItemPose.SpecialItem.NONE, DisplayItemPose.classifySpecialItem(mapping(Items.DIAMOND_SWORD, false)));
     }
 
     @Test
-    void neutralTransformsInvertBedrockHeldGripForEveryPose() {
-        for (DisplayItemPose pose : DisplayItemPose.VALUES) {
-            DisplayTransform.HeldTransform held = DisplayTransform.heldTransform(pose);
-            DisplayTransform.NeutralTransform neutral = DisplayTransform.neutralTransform(pose);
+    void contextTransformsHandleShieldSpearLeftHandMirroringAndSkulls() {
+        // Shield uses Java item/shield.json across all contexts (e.g. fixed scale 0.55, head identity + outer Y=180).
+        DisplayTransform.PostTransform shieldFixed = DisplayTransform.forItem(
+                DisplayContext.FIXED, DisplayItemPose.SHIELD, DisplayItemPose.SpecialItem.SHIELD);
+        assertEquals(0.55f, shieldFixed.scale(), 1e-5f);
+        assertVec(Vector3f.from(4.5f / 16.0f, 4.5f / 16.0f, 5.0f / 16.0f), shieldFixed.translation(), 1e-5f);
 
-            assertEquals(1.0f, Math.abs(DisplayRotationUtils.fromBedrockEulerDegrees(neutral.rotationDegrees())
-                    .mul(DisplayRotationUtils.fromBedrockEulerDegrees(held.rotationDegrees())).getW()), 1e-4f);
-            assertVec(Vector3f.ZERO, neutral.translationPixels().add(held.translationPixels()), 1e-5f);
-            assertEquals(1.0f, held.scale() * neutral.scale(), 1e-5f);
-        }
-    }
-
-    @Test
-    void contextTransformsHandleShieldLeftHandMirroringAndSkulls() {
-        DisplayTransform.PostTransform shieldHead = DisplayTransform.forItem(
-                DisplayContext.HEAD, DisplayItemPose.ATTACHABLE_3D, DisplayItemPose.SpecialItem.SHIELD);
-        assertVec(Vector3f.from(0.0f, 90.0f, 90.0f), shieldHead.bedrockEulerRotation(), 1e-4f);
+        DisplayTransform.PostTransform spearThirdPerson = DisplayTransform.forItem(
+                DisplayContext.THIRD_PERSON_RIGHT_HAND, DisplayItemPose.SPEAR, DisplayItemPose.SpecialItem.SPEAR);
+        assertEquals(1.7f, spearThirdPerson.scale(), 1e-5f);
 
         DisplayTransform.PostTransform rightFirstPerson = DisplayTransform.forItem(
                 DisplayContext.FIRST_PERSON_RIGHT_HAND, DisplayItemPose.HAND_EQUIPPED, DisplayItemPose.SpecialItem.NONE);
@@ -85,7 +89,7 @@ public class DisplayTransformTest {
         assertEquals(-rightFirstPerson.translation().getX(), leftFirstPerson.translation().getX(), 1e-5f);
 
         DisplayTransform.PostTransform skullFixed = DisplayTransform.forItem(
-                DisplayContext.FIXED, DisplayItemPose.BLOCK, DisplayItemPose.SpecialItem.SKULL);
+                DisplayContext.FIXED, DisplayItemPose.PLAYER_HEAD, DisplayItemPose.SpecialItem.SKULL);
         assertVec(Vector3f.from(0.0f, 0.25f, 0.0f), skullFixed.translation(), 1e-5f);
 
         assertVec(Vector3f.from(0.5f, 0.5f, 0.5f), DisplayTransform.PostTransform.BLOCK_DISPLAY.translation(), 1e-5f);

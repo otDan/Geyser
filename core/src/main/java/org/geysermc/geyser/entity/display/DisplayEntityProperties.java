@@ -52,10 +52,10 @@ import org.geysermc.geyser.registry.Registries;
 public final class DisplayEntityProperties {
     public static final Identifier DISPLAY_ENTITY_ID = Identifier.of("geyser", "display");
 
-    public static final int MAX_INTERP_SEQ = 16_383;
+    public static final int MAX_INTERP_SEQ = 8_191;
     public static final int MAX_INTERP_DURATION_TICKS = 4_095;
     public static final int MAX_POS_ROT_DURATION_TICKS = 127;
-    public static final int MAX_FLAGS = (MAX_INTERP_SEQ << 5) | (7 << 2) | 3; // 524,287 (19 bits)
+    public static final int MAX_FLAGS = (MAX_INTERP_SEQ << 6) | (15 << 2) | 3; // 524,287 (19 bits)
     public static final int MAX_DURATIONS = (MAX_POS_ROT_DURATION_TICKS << 12) | MAX_INTERP_DURATION_TICKS; // 524,287 (19 bits)
     public static final float MAX_INTERP_DELAY_SECONDS = 300.0f;
     public static final float SECONDS_PER_TICK = 0.05f;
@@ -157,14 +157,14 @@ public final class DisplayEntityProperties {
     }
 
     /**
-     * Packs {@code billboard} (2 bits), {@code itemPose} (3 bits), and {@code interpSeq} (14 bits)
+     * Packs {@code billboard} (2 bits), {@code itemPose} (4 bits), and {@code interpSeq} (13 bits)
      * into a single 19-bit integer for {@code geyser:flags}.
      */
     public static int packFlags(DisplayBaseEntity.Billboard billboard, DisplayItemPose itemPose, int interpSeq) {
         int bb = Math.max(0, Math.min(3, billboard.ordinal()));
-        int pose = Math.max(0, Math.min(7, itemPose.id()));
+        int pose = Math.max(0, Math.min(15, itemPose.id()));
         int seq = Math.max(0, Math.min(MAX_INTERP_SEQ, interpSeq));
-        return bb | (pose << 2) | (seq << 5);
+        return bb | (pose << 2) | (seq << 6);
     }
 
     /**

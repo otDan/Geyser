@@ -38,8 +38,6 @@ import org.cloudburstmc.math.vector.Vector3f;
  */
 public final class DisplayRotationUtils {
     private static final double[] OUTER_ITEM_DISPLAY_Y180 = axisDegDouble(180.0, 0.0, 1.0, 0.0);
-    private static final double[] RIGHT_ITEM_HAND_PRE_ROT =
-            mulDoubleQuat(axisDegDouble(90.0, 1.0, 0.0, 0.0), OUTER_ITEM_DISPLAY_Y180);
 
     private static final double GIMBAL_LOCK_THRESHOLD = 0.99999;
     private static final double ZERO_SNAP = 1e-12;
@@ -166,117 +164,6 @@ public final class DisplayRotationUtils {
         return Vector3f.from(worldTranslation.getX(), worldTranslation.getY(), -worldTranslation.getZ());
     }
 
-    /**
-     * Computes Bedrock's effective {@code rightitem} third-person grip rotation in entity bone Euler degrees
-     * from a Java {@code THIRD_PERSON_RIGHT_HAND} display rotation {@code [rx, ry, rz]}.
-     */
-    public static Vector3f bedrockRightItemHeldEulerDegrees(float gripRxDeg, float gripRyDeg, float gripRzDeg) {
-        double[] held = mulDoubleQuat(RIGHT_ITEM_HAND_PRE_ROT, fromJavaEulerXYZDouble(gripRxDeg, gripRyDeg, gripRzDeg));
-        return toBedrockEulerDegrees(held[0], held[1], held[2], held[3]);
-    }
-
-    /**
-     * Computes the Bedrock {@code rightitem} bone animation position (in pixels) representing
-     * Bedrock's implicit third-person grip translation.
-     */
-    public static Vector3f bedrockRightItemHeldPositionPixels(@Nullable Vector3f gripTranslationPixels) {
-        if (gripTranslationPixels == null) {
-            return Vector3f.ZERO;
-        }
-        return worldToBedrockPosition(rotateDoubleQuat(RIGHT_ITEM_HAND_PRE_ROT, gripTranslationPixels));
-    }
-
-    /**
-     * Computes Bedrock's effective {@code rightitem} third-person rotation in entity bone Euler degrees
-     * for {@code minecraft:hand_equipped} items (pre-1.9 {@code RenderBiped} + {@code ItemRenderer} chain):
-     * {@code Ry(180) * Rx(bipedRx) * Ry(bipedRy + itemRy) * Rz(itemRz) * Ry(180)}.
-     */
-    public static Vector3f bedrockLegacyHandheldEulerDegrees(
-            float bipedRxDeg,
-            float bipedRyDeg,
-            float itemRyDeg,
-            float itemRzDeg
-    ) {
-        double[] held = mulDoubleQuat(
-                mulDoubleQuat(
-                        mulDoubleQuat(OUTER_ITEM_DISPLAY_Y180, axisDegDouble(bipedRxDeg, 1.0, 0.0, 0.0)),
-                        axisDegDouble((double) bipedRyDeg + (double) itemRyDeg, 0.0, 1.0, 0.0)
-                ),
-                mulDoubleQuat(axisDegDouble(itemRzDeg, 0.0, 0.0, 1.0), OUTER_ITEM_DISPLAY_Y180)
-        );
-        return toBedrockEulerDegrees(held[0], held[1], held[2], held[3]);
-    }
-
-    /**
-     * Computes the Bedrock {@code rightitem} bone animation position (in pixels) of a
-     * {@code minecraft:hand_equipped} 2D item's center under Bedrock's pre-1.9
-     * {@code RenderBiped} + {@code ItemRenderer} transform chain.
-     */
-    public static Vector3f bedrockLegacyHandheldPositionPixels(
-            float bipedOffsetYBlocks,
-            float bipedScale,
-            float bipedRxDeg,
-            float bipedRyDeg,
-            float itemOffsetYBlocks,
-            float itemScale,
-            float itemRyDeg,
-            float itemRzDeg,
-            float quadOffsetXBlocks,
-            float quadOffsetYBlocks,
-            float quadCenterZBlocks
-    ) {
-        double[] p = new double[]{
-                (double) quadOffsetXBlocks + 0.5,
-                (double) quadOffsetYBlocks + 0.5,
-                quadCenterZBlocks
-        };
-        double[] itemRot = mulDoubleQuat(
-                axisDegDouble(itemRyDeg, 0.0, 1.0, 0.0),
-                axisDegDouble(itemRzDeg, 0.0, 0.0, 1.0)
-        );
-        p = rotateDoubleQuatArray(itemRot, p);
-        p[0] *= itemScale;
-        p[1] = p[1] * itemScale + itemOffsetYBlocks;
-        p[2] *= itemScale;
-
-        double[] bipedRot = mulDoubleQuat(
-                OUTER_ITEM_DISPLAY_Y180,
-                mulDoubleQuat(axisDegDouble(bipedRxDeg, 1.0, 0.0, 0.0), axisDegDouble(bipedRyDeg, 0.0, 1.0, 0.0))
-        );
-        p = rotateDoubleQuatArray(bipedRot, p);
-        Vector3f worldPixels = Vector3f.from(
-                (float) snapNearZero(p[0] * bipedScale * 16.0),
-                (float) snapNearZero((p[1] * bipedScale - bipedOffsetYBlocks) * 16.0),
-                (float) snapNearZero(p[2] * bipedScale * 16.0)
-        );
-        return worldToBedrockPosition(worldPixels);
-    }
-
-    /**
-     * Computes Bedrock's effective {@code rightitem} third-person rotation in entity bone Euler degrees
-     * for blocks under Bedrock's pre-1.9 {@code RenderBiped} chain: {@code Ry(180) * Rx(-bipedRx) * Ry(bipedRy)}.
-     */
-    public static Vector3f bedrockLegacyBlockEulerDegrees(float bipedRxDeg, float bipedRyDeg) {
-        double[] held = mulDoubleQuat(
-                mulDoubleQuat(OUTER_ITEM_DISPLAY_Y180, axisDegDouble(-bipedRxDeg, 1.0, 0.0, 0.0)),
-                axisDegDouble(bipedRyDeg, 0.0, 1.0, 0.0)
-        );
-        return toBedrockEulerDegrees(held[0], held[1], held[2], held[3]);
-    }
-
-    /**
-     * Computes the Bedrock {@code rightitem} bone animation position (in pixels) of a block's
-     * center under Bedrock's pre-1.9 {@code RenderBiped} translation in legacy Y-down model coordinates.
-     */
-    public static Vector3f bedrockLegacyBlockPositionPixels(float bipedOffsetYBlocks, float bipedOffsetZBlocks) {
-        Vector3f worldPixels = Vector3f.from(
-                0.0f,
-                (float) snapNearZero(-bipedOffsetYBlocks * 16.0),
-                (float) snapNearZero(-bipedOffsetZBlocks * 16.0)
-        );
-        return worldToBedrockPosition(worldPixels);
-    }
-
     private static double[] fromBedrockEulerDouble(Vector3f euler) {
         return mulDoubleQuat(
                 mulDoubleQuat(
@@ -354,18 +241,6 @@ public final class DisplayRotationUtils {
                 (float) snapNearZero(q[2]),
                 (float) snapNearZero(q[3])
         );
-    }
-
-    private static Vector3f rotateDoubleQuat(double[] q, Vector3f v) {
-        double[] r = rotateDoubleQuatArray(q, new double[]{v.getX(), v.getY(), v.getZ()});
-        return Vector3f.from((float) snapNearZero(r[0]), (float) snapNearZero(r[1]), (float) snapNearZero(r[2]));
-    }
-
-    private static double[] rotateDoubleQuatArray(double[] q, double[] v) {
-        double[] vq = new double[]{v[0], v[1], v[2], 0.0};
-        double[] qc = new double[]{-q[0], -q[1], -q[2], q[3]};
-        double[] r = mulDoubleQuat(mulDoubleQuat(q, vq), qc);
-        return new double[]{r[0], r[1], r[2]};
     }
 
     private static double snapNearZero(double value) {

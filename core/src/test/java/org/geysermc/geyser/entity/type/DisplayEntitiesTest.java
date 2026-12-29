@@ -25,11 +25,13 @@
 
 package org.geysermc.geyser.entity.type;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.cloudburstmc.math.imaginary.Quaternionf;
 import org.cloudburstmc.math.vector.Vector2f;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.nbt.NbtType;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag;
@@ -70,6 +72,7 @@ import org.geysermc.geyser.entity.properties.type.FloatProperty;
 import org.geysermc.geyser.entity.properties.type.IntProperty;
 import org.geysermc.geyser.entity.spawn.EntitySpawnContext;
 import org.geysermc.geyser.entity.type.DisplayBaseEntity.Billboard;
+import org.geysermc.geyser.impl.entity.HitboxImpl;
 import org.geysermc.geyser.item.Items;
 import org.geysermc.geyser.level.WorldManager;
 import org.geysermc.geyser.level.block.type.Block;
@@ -84,11 +87,13 @@ import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.geyser.translator.collision.SolidCollision;
 import org.geysermc.geyser.translator.item.ItemTranslator;
 import org.geysermc.geyser.util.BlockUtils;
+import org.geysermc.geyser.util.EntityUtils;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.MetadataTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.ByteEntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.FloatEntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.IntEntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.ObjectEntityMetadata;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -102,7 +107,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -139,7 +147,7 @@ public class DisplayEntitiesTest {
                     Vector3f.from(2500.0f, -2500.0f, 2.0f),
                     Quaternionf.from(Float.NaN, 0.0f, 0.0f, 1.0f),
                     DisplayTransform.PostTransform.IDENTITY,
-                    DisplayItemPose.FLAT_ITEM,
+                    DisplayItemPose.SPEAR,
                     99_999, -999.0f, 2_000_000, 99_999
             );
 
@@ -150,14 +158,22 @@ public class DisplayEntitiesTest {
 
             int flags = intProp(def, ints, "flags");
             assertEquals(Billboard.CENTER.ordinal(), flags & 0x3);
-            assertEquals(DisplayItemPose.FLAT_ITEM.id(), (flags >> 2) & 0x7);
-            assertEquals(DisplayEntityProperties.MAX_INTERP_SEQ, flags >> 5);
+            assertEquals(DisplayItemPose.SPEAR.id(), (flags >> 2) & 0xF);
+            assertEquals(DisplayEntityProperties.MAX_INTERP_SEQ, flags >> 6);
             assertTrue(DisplayEntityProperties.MAX_FLAGS <= 1_000_000);
 
             int durations = intProp(def, ints, "durations");
             assertEquals(DisplayEntityProperties.MAX_INTERP_DURATION_TICKS, durations & 0xFFF);
             assertEquals(DisplayEntityProperties.MAX_POS_ROT_DURATION_TICKS, (durations >> 12) & 0x7F);
             assertTrue(DisplayEntityProperties.MAX_DURATIONS <= 1_000_000);
+
+            // GeyserEntityProperties enforces Bedrock's 32-property cap strictly (33rd throws).
+            GeyserEntityProperties capped = new GeyserEntityProperties();
+            for (int i = 0; i < 32; i++) {
+                capped.add("test:cap", new IntProperty(Identifier.of("test", "p" + i), 10, 0, 0));
+            }
+            assertThrows(IllegalArgumentException.class,
+                    () -> capped.add("test:cap", new IntProperty(Identifier.of("test", "p32"), 10, 0, 0)));
 
             assertEquals(1000.0f, floatProp(def, floats, "tx"), 1e-4f);
             assertEquals(-1000.0f, floatProp(def, floats, "ty"), 1e-4f);
@@ -219,6 +235,10 @@ public class DisplayEntitiesTest {
                 assertEquals("geyser:display", add.getIdentifier());
                 assertEquals(Vector2f.ZERO, add.getRotation());
                 assertEquals(-45.0f, floatProp(customDef, add.getProperties().getFloatProperties(), "yaw"), 1e-3f);
+                assertNull(add.getMetadata().get(EntityDataTypes.COLOR));
+                NbtMap hitbox = add.getMetadata().get(EntityDataTypes.HITBOX);
+                assertEquals(-5_000.0f, hitbox.getList("Hitboxes", NbtType.COMPOUND).getFirst().getFloat("PivotY"));
+                assertEquals(List.of(), HitboxImpl.fromMetaData(hitbox));
 
                 // First post-spawn metadata batch initializes render state directly (interp_dur == 0).
                 item.setTranslation(new ObjectEntityMetadata<>(11, MetadataTypes.VECTOR3, Vector3f.from(0.25f, 0.5f, -0.75f)));
@@ -243,26 +263,63 @@ public class DisplayEntitiesTest {
                 int animDurs = intProp(customDef, animProps.getIntProperties(), "durations");
                 int animFlags = intProp(customDef, animProps.getIntProperties(), "flags");
                 assertEquals(20, animDurs & 0xFFF);
-                assertEquals(5, (animDurs >> 12) & 0xFFF);
+                assertEquals(5, (animDurs >> 12) & 0x7F);
                 assertEquals(0.2f, floatProp(customDef, animProps.getFloatProperties(), "interp_delay"), 1e-5f);
-                assertEquals(2, animFlags >> 5);
+                assertEquals(2, animFlags >> 6);
+
+                // Updating interpolation duration alone does not bump interp_seq or restart a running interpolation.
+                item.setTransformationInterpolationDuration(new IntEntityMetadata(9, MetadataTypes.INT, 40));
+                item.updateBedrockMetadata();
+                assertEquals(2, intProp(customDef, lastOf(drainPackets(context), SetEntityDataPacket.class)
+                        .getProperties().getIntProperties(), "flags") >> 6);
 
                 // Changing display context alone bumps interp_seq so the client latches folded context scale/rot.
                 item.setDisplayType(new ByteEntityMetadata(24, MetadataTypes.BYTE, (byte) 7)); // GROUND (scale 0.5)
                 item.updateBedrockMetadata();
                 var ctxProps = lastOf(drainPackets(context), SetEntityDataPacket.class).getProperties();
-                assertEquals(3, intProp(customDef, ctxProps.getIntProperties(), "flags") >> 5);
+                assertEquals(3, intProp(customDef, ctxProps.getIntProperties(), "flags") >> 6);
                 assertEquals(0.5f, floatProp(customDef, ctxProps.getFloatProperties(), "sx"), 1e-4f);
 
-                // Rotation updates keep displayYaw/displayPitch intact and skip redundant delta packets on pure rotation.
+                // Rotation updates keep displayYaw/displayPitch intact and skip redundant move packets on pure rotation.
                 item.updateHeadLookRotation(0.0f);
                 item.moveRelative(0.0, 0.0, 0.0, -30.0f, 15.0f, 0.0f, false);
                 List<BedrockPacket> rotOnlyPackets = drainPackets(context);
                 assertEquals(0, rotOnlyPackets.stream().filter(MoveEntityDeltaPacket.class::isInstance).count());
+                assertEquals(0, rotOnlyPackets.stream().filter(MoveEntityAbsolutePacket.class::isInstance).count());
                 assertEquals(-30.0f, item.getDisplayYaw(), 1e-4f);
 
+                // Pure rotation via moveAbsoluteRaw also skips MoveEntityAbsolutePacket.
+                item.moveAbsoluteRaw(Vector3f.from(2.5f, 65.55f, 4.5f), 90.0f, 10.0f, 90.0f, false, false);
+                assertEquals(0, drainPackets(context).stream().filter(MoveEntityAbsolutePacket.class::isInstance).count());
+
+                // Multi-tick teleport_duration steps position evenly over (duration - 2) ticks, while far teleports snap.
+                item.setPosRotInterpolationDuration(new IntEntityMetadata(10, MetadataTypes.INT, 10));
+                item.moveAbsoluteRaw(Vector3f.from(10.5f, 65.55f, 4.5f), 90.0f, 10.0f, 90.0f, false, false);
+                for (int i = 0; i < 12; i++) {
+                    item.tick();
+                }
+                List<Float> steppedX = drainPackets(context).stream()
+                        .filter(MoveEntityAbsolutePacket.class::isInstance)
+                        .map(MoveEntityAbsolutePacket.class::cast)
+                        .peek(p -> assertFalse(p.isTeleported()))
+                        .map(p -> p.getPosition().getX())
+                        .toList();
+                assertEquals(List.of(3.5f, 4.5f, 5.5f, 6.5f, 7.5f, 8.5f, 9.5f, 10.5f), steppedX);
+
+                // Far teleport (>64 blocks -> teleported=true) snaps immediately in one teleported packet.
                 item.moveAbsoluteRaw(Vector3f.from(2.5f, 65.55f, 4.5f), 90.0f, 10.0f, 90.0f, false, true);
-                assertFalse(lastOf(drainPackets(context), MoveEntityAbsolutePacket.class).isTeleported());
+                assertTrue(lastOf(drainPackets(context), MoveEntityAbsolutePacket.class).isTeleported());
+
+                // Mounted displays sit at mount height and enable SEAT_HAS_ROTATION so mounts don't twist them.
+                LivingEntity mount = mock(LivingEntity.class);
+                when(mount.getEntityType()).thenReturn(EntityType.PIG);
+                when(mount.getBoundingBoxHeight()).thenReturn(0.9f);
+                EntityUtils.updateRiderRotationLock(item, mount, true);
+                EntityUtils.updateMountOffset(item, mount, true, true, 0, 1);
+                item.updateBedrockMetadata();
+                var mountMeta = lastOf(drainPackets(context), SetEntityDataPacket.class).getMetadata();
+                assertEquals(Vector3f.from(0.0f, 0.9f, 0.0f), mountMeta.get(EntityDataTypes.SEAT_OFFSET));
+                assertEquals(true, mountMeta.get(EntityDataTypes.SEAT_HAS_ROTATION));
 
                 // Ground shadow toggles INVISIBLE, respects Java invisible flag, and clips radius on 1x1 pedestal.
                 item.setShadowRadius(new FloatEntityMetadata(18, MetadataTypes.FLOAT, 0.8f));
@@ -337,23 +394,33 @@ public class DisplayEntitiesTest {
             GeyserBedrockBlock air = new GeyserBedrockBlock(0, NbtMap.builder().putString("name", "minecraft:air").build());
             GeyserBedrockBlock stone = new GeyserBedrockBlock(11, NbtMap.builder().putString("name", "minecraft:stone").build());
             GeyserBedrockBlock rune = new GeyserBedrockBlock(99, NbtMap.builder().putString("name", "testmod:rune").build());
+            GeyserBedrockBlock runeAlt = new GeyserBedrockBlock(100, NbtMap.builder().putString("name", "testmod:rune").build());
 
             BlockMappings blockMappings = mock(BlockMappings.class);
             when(blockMappings.getBedrockAir()).thenReturn(air);
             when(blockMappings.getBedrockBlock(0)).thenReturn(air);
             when(blockMappings.getBedrockBlock(1)).thenReturn(stone);
             when(blockMappings.getBedrockBlock(500)).thenReturn(rune);
+            when(blockMappings.getBedrockBlock(501)).thenReturn(runeAlt);
             when(session.getBlockMappings()).thenReturn(blockMappings);
 
             ItemDefinition stoneDef = mock(ItemDefinition.class);
+            when(stoneDef.getIdentifier()).thenReturn("minecraft:stone");
+            ItemDefinition dirtDef = mock(ItemDefinition.class);
+            when(dirtDef.getIdentifier()).thenReturn("minecraft:dirt");
             ItemDefinition runeItemDef = mock(ItemDefinition.class);
             CustomBlockData customData = mock(CustomBlockData.class);
             CustomBlockState customState = mock(CustomBlockState.class);
             when(customState.block()).thenReturn(customData);
             BlockRegistries.CUSTOM_BLOCK_STATE_OVERRIDES.get().put(500, customState);
+            BlockRegistries.CUSTOM_BLOCK_STATE_OVERRIDES.get().put(501, customState);
 
+            Int2ObjectOpenHashMap<ItemDefinition> allDefs = new Int2ObjectOpenHashMap<>();
+            allDefs.put(1, stoneDef);
+            allDefs.put(2, dirtDef);
             ItemMappings itemMappings = mock(ItemMappings.class);
             when(itemMappings.getDefinition("minecraft:stone")).thenReturn(stoneDef);
+            when(itemMappings.getItemDefinitions()).thenReturn(allDefs);
             when(itemMappings.getCustomBlockItemDefinitions()).thenReturn(
                     new Object2ObjectOpenHashMap<>(Map.of(customData, runeItemDef)));
             when(session.getItemMappings()).thenReturn(itemMappings);
@@ -368,10 +435,19 @@ public class DisplayEntitiesTest {
 
             List<BedrockPacket> spawnPackets = drainPackets(context);
             assertEquals("geyser:display", lastOf(spawnPackets, AddEntityPacket.class).getIdentifier());
-            assertEquals(stoneDef, lastOf(spawnPackets, MobEquipmentPacket.class).getItem().getDefinition());
+            ItemData vanillaHand = lastOf(spawnPackets, MobEquipmentPacket.class).getItem();
+            assertEquals(stoneDef, vanillaHand.getDefinition());
+            assertNull(vanillaHand.getTag());
 
             block.setDisplayedBlock(new IntEntityMetadata(23, MetadataTypes.BLOCK_STATE, 500));
-            assertEquals(runeItemDef, lastOf(drainPackets(context), MobEquipmentPacket.class).getItem().getDefinition());
+            ItemData customHand500 = lastOf(drainPackets(context), MobEquipmentPacket.class).getItem();
+            assertEquals(runeItemDef, customHand500.getDefinition());
+            assertNotNull(customHand500.getTag());
+            String cacheKey500 = customHand500.getTag().getCompound("chargedItem").getString("Name");
+
+            block.setDisplayedBlock(new IntEntityMetadata(23, MetadataTypes.BLOCK_STATE, 501));
+            ItemData customHand501 = lastOf(drainPackets(context), MobEquipmentPacket.class).getItem();
+            assertNotEquals(cacheKey500, customHand501.getTag().getCompound("chargedItem").getString("Name"));
 
             block.setDisplayedBlock(new IntEntityMetadata(23, MetadataTypes.BLOCK_STATE, 0));
             assertEquals(ItemData.AIR, lastOf(drainPackets(context), MobEquipmentPacket.class).getItem());
